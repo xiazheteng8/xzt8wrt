@@ -129,13 +129,14 @@ jobs:
           SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
           SOURCE_KERNEL: ${{ toJSON(matrix.kernel) }}
           PREPARE_ONLY: ${{ inputs.configure_only && '1' || '0' }}
-      - name: Boot and verify the newly built x86 image
+      - name: Boot and verify x86 single-LAN client forwarding
         if: ${{ matrix.platform == 'x86' && !inputs.configure_only }}
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          sudo apt-get install -y qemu-system-x86 qemu-utils
-          python3 verify-x86.py --profile "$PROFILE" --artifacts "artifacts/x86-$PROFILE"
+          sudo apt-get install -y qemu-system-x86 qemu-utils dnsutils iproute2
+          test -c /dev/net/tun
+          sudo env PATH="$PATH" python3 verify-x86.py --profile "$PROFILE" --artifacts "artifacts/x86-$PROFILE" --single-lan
       - name: Upload firmware and configuration
         if: ${{ success() && !inputs.configure_only }}
         uses: actions/upload-artifact@v4

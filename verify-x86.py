@@ -172,7 +172,10 @@ for section in wan wan6; do
 done
 test "$(uci get firewall.{lan_zone}.masq)" = 1
 test "$(uci get firewall.{lan_zone}.forward)" = ACCEPT
-! uci -q get firewall.{wan_zone}.network | grep -qw lan
+if uci -q get firewall.{wan_zone}.network | grep -qw lan; then
+ echo 'WAN firewall zone still owns LAN'
+ exit 1
+fi
 test -z "$(uci -q get firewall.{wan_zone}.device)"
 test "$(cat /proc/sys/net/ipv4/ip_forward)" = 1
 test "$(cat /proc/sys/net/ipv4/conf/all/send_redirects)" = 0

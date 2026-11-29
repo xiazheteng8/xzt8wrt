@@ -122,7 +122,7 @@
 
 x86 高大全版的插件组合在 `profiles/full.config` 和 `docs/plugins.json` 中维护。新版增加 OpenClash、OpenList、MosDNS（配置文件方式）、HTTPS DNS Proxy、omcproxy 和 socat。OpenClash 需要安装兼容核心并导入自己的配置。代理及新增的网络服务需要手动配置后启用。
 
-新构建的 x86 固件会在上传前启动 BIOS / ext4 镜像，检查 LuCI、设定向导、管理地址和单网口联网。高大全版还会核对所选插件是否随系统安装。UEFI、其他文件系统和具体硬件的运行情况仍需分别验证。
+新构建的 x86 固件会在上传前启动 BIOS / ext4 镜像，检查 LuCI 和管理地址，应用向导的单网口设置，再用独立客户端验证 IPv4 转发、NAT 回程及管理域名解析。高大全版还会核对所选插件是否随系统安装。UEFI、其他文件系统和具体硬件的运行情况仍需分别验证。
 
 ### 🧪 `configure_only`：只检查配置，要勾选吗？
 
