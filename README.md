@@ -460,7 +460,7 @@ python3 test-build-support.py
 
 ### 构建修复记录
 
-Rust 1.96 的 LLVM CI 下载地址曾返回 404，导致高大全版失败。构建脚本改为从固定源码构建 LLVM，并限制编译与链接并行度；没有删除 Rust 协议组件。补丁保存在产物的 `source-patches.diff` 中。该路径编译时间较长，完整成功仍以 Actions 结果为准。内核定时判断依据与成功基线分别记录在 `kernel-source.json` / Release 的 `kernel-state.json`。
+Rust 1.96 的 LLVM CI 下载地址曾返回 404，导致高大全版失败。构建脚本改为从固定源码构建 LLVM，并限制编译与链接并行度；没有删除 Rust 协议组件。补丁保存在产物的 `source-patches.diff` 中。该路径编译时间较长。x86 高大全版单独预编译工具链与 Node.js，再复用中间产物生成完整镜像，保留所有已选插件。完整成功仍以 Actions 结果为准。内核定时判断依据与成功基线分别记录在 `kernel-source.json` / Release 的 `kernel-state.json`。
 
 
 ### 🚀 构建完成一组，就发布一组
