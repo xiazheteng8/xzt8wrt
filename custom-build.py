@@ -69,10 +69,6 @@ def fast(data):
             'FILES=' + str(overlay), 'EXTRA_IMAGE_NAME=xzt8wrt-' + data['signature']]
     if data['kind'] == 'soft':
         args.append('ROOTFS_PARTSIZE=512')
-    if data['platform'] == 'x86':
-        # The publisher converts verified raw disks itself. ImageBuilder does not
-        # need ISO tools or copies of the same images in other disk formats.
-        args.extend(f'CONFIG_{name}_IMAGES=n' for name in ('ISO', 'QCOW2', 'VDI', 'VMDK', 'VHDX'))
     subprocess.run(args, cwd=destination, check=True)
     output = destination / 'bin/targets' / data['target']
     manifest = json.loads((output / 'profiles.json').read_text())
