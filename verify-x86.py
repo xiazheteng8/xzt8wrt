@@ -243,8 +243,14 @@ def verify(full, required_packages, fixture=None):
             send("printf '%s' '"+encoded[offset:offset + 160]+"' >> /tmp/xzt-boot.b64\n")
             wait(prompt, 30)
         send("base64 -d /tmp/xzt-boot.b64 > /tmp/xzt-check; sh /tmp/xzt-check; printf '\\nXZT_RESULT:%s\\n' \"$?\"\n")
-        found = wait(output, 300).group(1) if output else None
-        result = wait(rb'\r?\nXZT_RESULT:(\d+)\r?\n', 300)
+        status = rb'\r?\nXZT_RESULT:(\d+)\r?\n'
+        found = None
+        if output:
+            first = wait(output + b'|' + status, 300)
+            found = first.group(1)
+            if found is None:
+                raise RuntimeError('Guest could not emit the UCI snapshot')
+        result = wait(status, 300)
         if result.group(1) != b'0':
             raise RuntimeError('Guest validation failed')
         wait(prompt, 30)
@@ -309,6 +315,7 @@ snapshot() {
  printf '}'
 }
 snapshot >/tmp/xzt-config.json
+set +x
 printf 'XZT_CONFIG:'
 base64 /tmp/xzt-config.json | tr -d '\n'
 printf '\n'
