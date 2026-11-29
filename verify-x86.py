@@ -1,6 +1,7 @@
 """Boot the actual BIOS/ext4 x86 image and exercise management and networking."""
 import argparse
 import base64
+from contextlib import contextmanager, nullcontext
 import gzip
 import hashlib
 import http.server
@@ -9,8 +10,10 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -50,7 +53,135 @@ def extract(output, artifacts, profile):
             shutil.copyfileobj(source, output)
 
 
-def verify(full, required_packages):
+@contextmanager
+def single_lan_fixture():
+    upstream, client = (f'xzt-{role}-{os.getpid()}' for role in ('up', 'client'))
+    namespaces = []
+    server = None
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+
+        def ip(*args):
+            subprocess.run(['ip', *args], check=True)
+
+        try:
+            for namespace in (upstream, client):
+                ip('netns', 'add', namespace)
+                namespaces.append(namespace)
+                ip('-n', namespace, 'link', 'set', 'lo', 'up')
+            ip('-n', upstream, 'link', 'add', 'br0', 'type', 'bridge')
+            ip('-n', upstream, 'link', 'set', 'br0', 'up')
+            for address in ('192.168.11.254/24', '198.18.0.1/32'):
+                ip('-n', upstream, 'addr', 'add', address, 'dev', 'br0')
+            ip('netns', 'exec', upstream, 'ip', 'tuntap', 'add', 'dev', 'tap0', 'mode', 'tap')
+            ip('-n', client, 'link', 'add', 'eth0', 'type', 'veth', 'peer', 'name', 'peer0', 'netns', upstream)
+            for interface in ('tap0', 'peer0'):
+                ip('-n', upstream, 'link', 'set', interface, 'master', 'br0')
+                ip('-n', upstream, 'link', 'set', interface, 'up')
+            ip('-n', client, 'addr', 'add', '192.168.11.100/24', 'dev', 'eth0')
+            ip('-n', client, 'link', 'set', 'eth0', 'up')
+            ip('-n', client, 'route', 'add', 'default', 'via', '192.168.11.2')
+            (root / 'client-forwarding').write_text('xzt8wrt forwarded and NATed the client\n')
+            with (root / 'http.log').open('w+') as http_log:
+                server = subprocess.Popen(['ip', 'netns', 'exec', upstream, 'python3', '-u', '-m',
+                    'http.server', '18081', '--bind', '198.18.0.1', '--directory', folder],
+                    stdout=http_log, stderr=subprocess.STDOUT, text=True)
+                yield upstream, client, root / 'http.log'
+        finally:
+            try:
+                if server is not None:
+                    server.terminate()
+                    try:
+                        server.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+                        server.wait()
+            finally:
+                for namespace in reversed(namespaces):
+                    subprocess.run(['ip', 'netns', 'del', namespace], check=False)
+
+
+def check_client(fixture):
+    _, client, http_log = fixture
+    route = subprocess.check_output(['ip', '-n', client, 'route', 'get', '198.18.0.1'], text=True)
+    if 'via 192.168.11.2' not in route:
+        raise RuntimeError('Client bypassed the guest instead of using it as its gateway')
+    prefix = ['ip', 'netns', 'exec', client]
+    body = subprocess.check_output([*prefix, 'curl', '-fsS', '--noproxy', '*', '--max-time', '5',
+        '--retry', '6', '--retry-all-errors', 'http://198.18.0.1:18081/client-forwarding'], text=True)
+    if body != 'xzt8wrt forwarded and NATed the client\n':
+        raise RuntimeError('Client HTTP response did not match the upstream fixture')
+    if not re.search(r'^192\.168\.11\.2 .*GET /client-forwarding', http_log.read_text(), re.M):
+        raise RuntimeError('Upstream did not observe the gateway as the NAT source')
+    answer = subprocess.check_output([*prefix, 'dig', '+short', '+time=3', '+tries=3',
+        '@192.168.11.2', 'xzt8.wrt', 'A'], text=True).split()
+    if answer != ['192.168.11.2']:
+        raise RuntimeError('Client DNS did not resolve the new management address')
+    print('SINGLE_LAN_CLIENT_FORWARDING_NAT_DNS_PASSED', flush=True)
+
+
+def wizard_command(snapshot):
+    configs = {key: val['values'] for key, val in snapshot.items()}
+    net, dhcp, fw, dns = (configs[key] for key in ('network', 'dhcp', 'firewall', 'smartdns'))
+    lan = net['lan']
+    def sections(data, kind):
+        return [{**value, '.name': key} for key, value in data.items() if value.get('.type') == kind]
+
+    bridge = next((d for d in sections(net, 'device') if d.get('name') == lan.get('device')
+                   and d.get('type') == 'bridge'), None)
+    names = bridge.get('ports') if bridge else lan.get('device') or lan.get('ifname')
+    if isinstance(names, str):
+        names = names.split()
+    if not names or len(names) != 1:
+        raise ValueError(f'Expected one physical LAN port, got {names}')
+    data = {'names': names, 'snapshot': {
+        'lan': lan, 'bridge': bridge, 'wan': net['wan'], 'wan6': net['wan6'],
+        'zones': sections(fw, 'zone'), 'dnsmasq': sections(dhcp, 'dnsmasq')[0],
+        'smartdns': next(iter(sections(dns, 'smartdns')), None),
+    }}
+    operations = json.loads(subprocess.check_output(
+        ['node', 'test-setup-wizard.js', '--single-lan-plan'], input=json.dumps(data), text=True))
+    lines = ['set -ex']
+    for action, package, section, option, *values in operations:
+        path = f'{package}.{section}.{option}'
+        if action == 'add':
+            lines.append(shlex.join(['uci', 'set', f'{package}.{option}={section}']))
+        elif action == 'unset' or isinstance(values[0], list):
+            lines.append(shlex.join(['uci', '-q', 'delete', path]) + ' || true')
+            if values:
+                lines.extend(shlex.join(['uci', 'add_list', f'{path}={value}']) for value in values[0])
+        else:
+            lines.append(shlex.join(['uci', 'set', f'{path}={values[0]}']))
+    zones = data['snapshot']['zones']
+    lan_zone = next(z['.name'] for z in zones if z.get('name') == 'lan')
+    wan_zone = next(z['.name'] for z in zones if z.get('name') == 'wan')
+    return '\n'.join(lines) + f"""
+uci commit
+/etc/init.d/network reload
+/etc/init.d/firewall restart
+/etc/init.d/smartdns restart
+/etc/init.d/dnsmasq restart
+/etc/init.d/odhcpd restart
+sleep 5
+ip route | grep 'default via 192.168.11.254'
+test "$(uci get dhcp.lan.ignore)" = 1
+for option in ra dhcpv6 ndp; do test "$(uci get dhcp.lan.$option)" = disabled; done
+for section in wan wan6; do
+ test "$(uci get network.$section.auto)" = 0
+ test -z "$(uci -q get network.$section.device)"
+done
+test "$(uci get firewall.{lan_zone}.masq)" = 1
+test "$(uci get firewall.{lan_zone}.forward)" = ACCEPT
+! uci -q get firewall.{wan_zone}.network | grep -qw lan
+test -z "$(uci -q get firewall.{wan_zone}.device)"
+test "$(cat /proc/sys/net/ipv4/ip_forward)" = 1
+test "$(cat /proc/sys/net/ipv4/conf/all/send_redirects)" = 0
+test "$(cat /proc/sys/net/ipv4/conf/{names[0]}/send_redirects)" = 0
+test "$(cat /proc/sys/net/ipv4/conf/all/accept_redirects)" = 0
+"""
+
+
+def verify(full, required_packages, fixture=None):
     class Fixture(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             body = b'xzt8wrt-network-ok\n'
@@ -59,12 +190,17 @@ def verify(full, required_packages):
             self.end_headers()
             self.wfile.write(body)
 
-    server = http.server.HTTPServer(('127.0.0.1', 18081), Fixture)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = None
+    if fixture is None:
+        server = http.server.HTTPServer(('127.0.0.1', 18081), Fixture)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    prefix = ['ip', 'netns', 'exec', fixture[0]] if fixture else []
+    network = ('tap,id=n0,ifname=tap0,script=no,downscript=no' if fixture else
+               'user,id=n0,net=192.168.11.0/24,host=192.168.11.254,dns=192.168.11.253')
     command = [
-        'qemu-system-x86_64', '-accel', 'tcg', '-m', '1024', '-smp', '2',
+        *prefix, 'qemu-system-x86_64', '-accel', 'tcg', '-m', '1024', '-smp', '2',
         '-drive', 'file=firmware.img,format=raw,if=virtio',
-        '-netdev', 'user,id=n0,net=192.168.11.0/24,host=192.168.11.254,dns=192.168.11.253',
+        '-netdev', network,
         '-device', 'virtio-net-pci,netdev=n0', '-nographic', '-monitor', 'none', '-no-reboot',
     ]
     vm = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -95,9 +231,24 @@ def verify(full, required_packages):
             buffer += data
             match = re.search(pattern, buffer)
             if match:
-                buffer = b''
+                buffer = buffer[match.end():]
                 return match
         raise TimeoutError(pattern)
+
+    def run_guest(script, output=None):
+        encoded = base64.b64encode(script.encode()).decode()
+        send("rm -f /tmp/xzt-boot.b64\n")
+        wait(prompt, 30)
+        for offset in range(0, len(encoded), 160):
+            send("printf '%s' '"+encoded[offset:offset + 160]+"' >> /tmp/xzt-boot.b64\n")
+            wait(prompt, 30)
+        send("base64 -d /tmp/xzt-boot.b64 > /tmp/xzt-check; sh /tmp/xzt-check; printf '\\nXZT_RESULT:%s\\n' \"$?\"\n")
+        found = wait(output, 300).group(1) if output else None
+        result = wait(rb'\r?\nXZT_RESULT:(\d+)\r?\n', 300)
+        if result.group(1) != b'0':
+            raise RuntimeError('Guest validation failed')
+        wait(prompt, 30)
+        return found
 
     try:
         wait(prompt, 240, activate=True)
@@ -119,7 +270,8 @@ if [ "$ready" != 1 ]; then logread | tail -100;ps w;ls -l /etc/rc.d;exit 1;fi
 curl -fsS -c /tmp/xzt-cookie -b /tmp/xzt-cookie -d 'luci_username=root&luci_password=' -L http://127.0.0.1/cgi-bin/luci/admin/setup -o /tmp/setup-page
 grep -Eq 'xzt8wrt[./]setup' /tmp/setup-page
 nslookup xzt8.wrt 127.0.0.1
-uci set network.lan.gateway=192.168.11.254
+'''
+        direct_test = '''uci set network.lan.gateway=192.168.11.254
 uci -q delete network.lan.dns || true
 uci add_list network.lan.dns=192.168.11.253
 uci set dhcp.lan.ignore=1
@@ -133,6 +285,33 @@ curl -fvS --connect-timeout 5 --max-time 15 http://192.168.11.254:18081/ -o /tmp
 grep -q xzt8wrt-network-ok /tmp/network-page
 nslookup example.com 192.168.11.253
 echo BOOT_BRANDING_WIZARD_DEFAULT_IP_SINGLE_NIC_PASSED
+'''
+        snapshot_script = r'''
+wan_zone=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p")
+test -n "$wan_zone"
+lan_device=$(uci -q get network.lan.device || uci -q get network.lan.ifname)
+test -n "$lan_device"
+uci set network.wan=interface
+uci set "network.wan.device=$lan_device"
+uci set network.wan6=interface
+uci set "network.wan6.device=$lan_device"
+uci add_list "firewall.$wan_zone.network=lan"
+uci add_list "firewall.$wan_zone.device=$lan_device"
+uci commit network
+uci commit firewall
+snapshot() {
+ printf '{'
+ for config in network dhcp firewall smartdns; do
+   [ "$config" = network ] || printf ','
+   printf '"%s":' "$config"
+   ubus call uci get "{\"config\":\"$config\"}" || return 1
+ done
+ printf '}'
+}
+snapshot >/tmp/xzt-config.json
+printf 'XZT_CONFIG:'
+base64 /tmp/xzt-config.json | tr -d '\n'
+printf '\n'
 '''
         if full:
             names = ' '.join(required_packages)
@@ -150,16 +329,12 @@ for service in openclash mosdns https-dns-proxy omcproxy openlist socat passwall
  fi
 done
 """
-        encoded = base64.b64encode(script.encode()).decode()
-        send("rm -f /tmp/xzt-boot.b64\n")
-        wait(prompt, 30)
-        for offset in range(0, len(encoded), 160):
-            send("printf '%s' '"+encoded[offset:offset + 160]+"' >> /tmp/xzt-boot.b64\n")
-            wait(prompt, 30)
-        send("base64 -d /tmp/xzt-boot.b64 > /tmp/xzt-check; sh /tmp/xzt-check; printf '\\nXZT_RESULT:%s\\n' \"$?\"\n")
-        result = wait(rb'\r?\nXZT_RESULT:(\d+)\r?\n', 300)
-        if result.group(1) != b'0':
-            raise RuntimeError('Guest validation failed')
+        if fixture:
+            snapshot = run_guest(script + snapshot_script, rb'\r?\nXZT_CONFIG:([A-Za-z0-9+/=]+)\r?\n')
+            run_guest(wizard_command(json.loads(base64.b64decode(snapshot))))
+            check_client(fixture)
+        else:
+            run_guest(script + direct_test)
     finally:
         vm.terminate()
         try:
@@ -168,11 +343,13 @@ done
             vm.kill()
             vm.wait()
         log.close()
-        server.shutdown()
+        if server is not None:
+            server.shutdown()
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--artifacts', type=Path)
+    parser.add_argument('--single-lan', action='store_true')
     parser.add_argument('--profile', choices=['lite', 'full'], default='lite')
     args = parser.parse_args()
     with open('firmware.img', 'wb') as output:
@@ -181,7 +358,9 @@ def main():
     full = args.profile == 'full' and args.artifacts is not None
     infrastructure = ['docker', 'dockerd', 'luci-app-dockerman', 'luci-app-openvpn',
                       'luci-app-pbr', 'luci-app-sqm', 'luci-proto-wireguard']
-    verify(full, sorted(set(packages(full_selection()) + infrastructure)) if full else [])
+    fixture = single_lan_fixture() if args.single_lan else nullcontext()
+    with fixture as network:
+        verify(full, sorted(set(packages(full_selection()) + infrastructure)) if full else [], network)
 
 
 if __name__ == '__main__':

@@ -2,6 +2,16 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const scope={view:{extend:x=>x},uci:{},ui:{},network:{}};
 vm.runInNewContext('(function(){'+fs.readFileSync('setup-wizard.js','utf8').replace('return view.extend({','globalThis.planSetup=planSetup; globalThis.planFirewall=planFirewall; globalThis.planDNS=planDNS; return view.extend({')+'})()',scope);
 const plan=scope.planSetup;
+if (process.argv[2] === '--single-lan-plan') {
+ const {snapshot,names} = JSON.parse(fs.readFileSync(0,'utf8'));
+ const settings = {mode:'bypass',ip:'192.168.11.2',prefix:'24',gateway:'192.168.11.254',
+                   dns:'192.168.11.254',nat:true,smartdns:false};
+ const operations = plan(settings,snapshot,names).concat(
+  scope.planFirewall(settings,snapshot),scope.planDNS(settings,snapshot));
+ fs.writeFileSync(1, JSON.stringify(operations));
+ process.exit(0);
+}
+
 const base={mode:'bypass',ip:'192.168.11.2',prefix:'24',gateway:'192.168.11.1',dns:'',wan:'eth1',username:'u',password:'p'};
 const one={lan:{device:'br-lan'},bridge:{'.name':'br','ports':['eth0']}};
 const p=plan(base,one,['eth0']);

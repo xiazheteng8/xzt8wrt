@@ -1,18 +1,58 @@
-name: 实际启动已发布x86镜像
+name: 验证 x86 开机与单网口客户端转发
 on:
   workflow_dispatch:
+    inputs:
+      source_run:
+        description: '留空测试已发布镜像，或填写 Build xzt8wrt 运行编号以验证准确的产物'
+        type: string
+        required: false
+      profile:
+        description: '固件版本'
+        type: choice
+        default: lite
+        options: [lite, full]
 permissions:
   contents: read
+  actions: read
 jobs:
   boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: 安装虚拟机验证工具
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils
-      - name: 校验并启动当前精简版，检查向导、默认地址与单网口联网
-        run: python3 verify-x86.py
+      - name: 核对原构建
+        if: inputs.source_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .head_branch == "main"
+              and .path == ".github/workflows/build.yml" and .conclusion == "success"
+            '
+      - uses: actions/download-artifact@v4
+        if: inputs.source_run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          pattern: xzt8wrt-*-x86-${{ inputs.profile }}
+          path: firmware-artifact
+          merge-multiple: true
+      - name: 安装 QEMU 和隔离网络验证工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils dnsutils iproute2
+          test -c /dev/net/tun
+      - name: 校验镜像，启动 QEMU 与独立客户端验证实际转发
+        env:
+          PROFILE: ${{ inputs.profile }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          args=(--profile "$PROFILE" --single-lan)
+          if [[ -n "$SOURCE_RUN" ]]; then args+=(--artifacts firmware-artifact); fi
+          sudo env PATH="$PATH" python3 verify-x86.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
