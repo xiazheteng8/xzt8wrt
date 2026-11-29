@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: '留空测试已发布镜像，或填写 Build xzt8wrt 运行编号'
+        description: '留空测试已发布镜像，或填写正式构建或拓扑试验的运行编号'
         type: string
         required: false
       sample_topology:
@@ -25,23 +25,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 核对原构建
+        id: source
         if: inputs.source_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.source_run }}
+          PROFILE: ${{ inputs.profile }}
         run: |
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
-            jq -e --arg repo "$GITHUB_REPOSITORY" '
-              .head_repository.full_name == $repo and .head_branch == "main"
-              and .path == ".github/workflows/build.yml" and .conclusion == "success"
-            '
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_branch == "main" and .status == "completed"
+          ' <<<"$run"
+          case "$(jq -r .path <<<"$run")" in
+            .github/workflows/build.yml)
+              jq -e '.conclusion == "success"' <<<"$run"
+              echo "pattern=xzt8wrt-*-x86-$PROFILE" >> "$GITHUB_OUTPUT"
+              ;;
+            .github/workflows/verify-published.yml)
+              test "$PROFILE" = lite
+              echo "pattern=xzt8wrt-topology-sample" >> "$GITHUB_OUTPUT"
+              echo "auto=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/download-artifact@v4
         if: inputs.source_run != ''
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
-          pattern: xzt8wrt-*-x86-${{ inputs.profile }}
+          pattern: ${{ steps.source.outputs.pattern }}
           path: firmware-artifact
           merge-multiple: true
       - name: 安装 QEMU 和隔离网络验证工具
@@ -60,17 +73,28 @@ jobs:
           sudo apt-get install -y build-essential dosfstools file gawk genisoimage gettext rsync unzip zstd xz-utils
           python3 custom-build.py plan
           python3 custom-build.py fast
+      - uses: actions/upload-artifact@v4
+        if: inputs.sample_topology
+        with:
+          name: xzt8wrt-topology-sample
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            imagebuilder/bin/targets/x86/64/profiles.json
+            imagebuilder/bin/targets/x86/64/*-ext4-combined.img.gz
       - name: 校验并启动实际镜像
         env:
           PROFILE: ${{ inputs.profile }}
           SOURCE_RUN: ${{ inputs.source_run }}
           SAMPLE_TOPOLOGY: ${{ inputs.sample_topology }}
+          EXPECT_AUTO: ${{ steps.source.outputs.auto }}
         run: |
           args=(--profile "$PROFILE" --single-lan)
           if [[ "$SAMPLE_TOPOLOGY" == true ]]; then
             args=(--profile lite --artifacts imagebuilder/bin/targets/x86/64 --expect-auto-topology)
           elif [[ -n "$SOURCE_RUN" ]]; then
             args+=(--artifacts firmware-artifact)
+            if [[ "$EXPECT_AUTO" == true ]]; then args+=(--expect-auto-topology); fi
           fi
           sudo env PATH="$PATH" python3 verify-x86.py "${args[@]}"
       - uses: actions/upload-artifact@v4

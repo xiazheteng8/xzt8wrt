@@ -1,6 +1,5 @@
 """Boot the actual BIOS/ext4 x86 image and exercise management and networking."""
 import argparse
-import base64
 from contextlib import contextmanager, nullcontext
 import gzip
 import hashlib
@@ -246,13 +245,14 @@ def verify(full, required_packages, fixture=None, *, multi=False, require_auto=F
         raise TimeoutError(pattern)
 
     def run_guest(script, output=None):
-        encoded = base64.b64encode(script.encode()).decode()
-        send("rm -f /tmp/xzt-boot.b64\n")
+        data = script.encode()
+        send(": > /tmp/xzt-check\n")
         wait(prompt, 30)
-        for offset in range(0, len(encoded), 160):
-            send("printf '%s' '"+encoded[offset:offset + 160]+"' >> /tmp/xzt-boot.b64\n")
+        for offset in range(0, len(data), 48):
+            escaped = ''.join(f'\\0{byte:03o}' for byte in data[offset:offset + 48])
+            send(f"printf '%b' '{escaped}' >> /tmp/xzt-check\n")
             wait(prompt, 30)
-        send("base64 -d /tmp/xzt-boot.b64 > /tmp/xzt-check; sh /tmp/xzt-check; printf '\\nXZT_RESULT:%s\\n' \"$?\"\n")
+        send("test -s /tmp/xzt-check && sh /tmp/xzt-check; printf '\\nXZT_RESULT:%s\\n' \"$?\"\n")
         status = rb'\r?\nXZT_RESULT:(\d+)\r?\n'
         found = None
         if output:
@@ -331,9 +331,9 @@ snapshot() {
 }
 snapshot >/tmp/xzt-config.json
 set +x
-printf 'XZT_CONFIG:'
-base64 /tmp/xzt-config.json | tr -d '\n'
-printf '\n'
+printf 'XZT_CONFIG_START\n'
+cat /tmp/xzt-config.json
+printf '\nXZT_CONFIG_END\n'
 '''
         if full:
             names = ' '.join(required_packages)
@@ -389,8 +389,9 @@ fi
 ''')
             if require_auto:
                 check_client(fixture)
-            snapshot = run_guest('set -ex\n' + snapshot_script, rb'\r?\nXZT_CONFIG:([A-Za-z0-9+/=]+)\r?\n')
-            run_guest(wizard_command(json.loads(base64.b64decode(snapshot))))
+            snapshot = run_guest('set -ex\n' + snapshot_script,
+                                 rb'\r?\nXZT_CONFIG_START\r?\n([\s\S]+?)\r?\nXZT_CONFIG_END\r?\n')
+            run_guest(wizard_command(json.loads(snapshot)))
             check_client(fixture)
         else:
             run_guest(script + direct_test)
