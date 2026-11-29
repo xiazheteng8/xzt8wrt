@@ -11,7 +11,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: publish-existing-${{ inputs.source_run }}
+  group: xzt8wrt-release-source-${{ inputs.source_run }}
   cancel-in-progress: false
 jobs:
   publish:
@@ -78,8 +78,9 @@ jobs:
           python3 release-support.py legacy release-input "$SOURCE_RUN"
           python3 build-support.py bundle --input release-input --output release-output
           compgen -G 'release-output/*.zip' > /dev/null
-      - name: 汇总并发布中文发行说明
+      - name: 发布本次更新及中文发行说明
         env:
+          SOURCE_RUN: ${{ inputs.source_run }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |

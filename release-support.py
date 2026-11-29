@@ -91,15 +91,29 @@ def prepare_legacy(input_dir, run_id):
 
 def update_download_index():
     repo = os.environ['GH_REPO']
+    policy = pathlib.Path(__file__).resolve().parent / 'docs/release-devices.json'
+    devices = json.loads(policy.read_text())['devices']
+    official = re.compile(
+        r'-(?P<device>' + '|'.join(re.escape(f"{d['platform']}-{d['id']}") for d in devices) +
+        r')-(?P<profile>lite|full|精简版|高大全版)(?:-(?:img|qcow2|vmdk|vdi|vhdx)'
+        r'(?:-(?:bios|uefi)-(?:ext4|squashfs))?)?\.zip$'
+    )
     for attempt in range(3):
         pages = json.loads(subprocess.check_output(['gh','api','--paginate','--slurp',f'repos/{repo}/releases']))
         records = []
+        covered = set()
+        historical_profiles = {'精简版': 'lite', '高大全版': 'full'}
         for r in sorted([r for page in pages for r in page],key=lambda r:r['published_at'] or '',reverse=True):
             if r['draft'] or r['prerelease'] or not any(a['name']=='kernel-state.json' for a in r['assets']):
                 continue
+            keys = {(match['device'], historical_profiles.get(match['profile'], match['profile']))
+                    for asset in r['assets']
+                    if (match := official.search(asset['name']))}
+            if len(records) >= 50 and not keys - covered:
+                continue
+            covered.update(keys)
             records.append({k:r[k] for k in ('tag_name','name','published_at','html_url')} | {
                 'assets':[{k:a.get(k) for k in ('name','size','browser_download_url','digest')} for a in r['assets']]})
-            if len(records)>=50:break
         body={'schema':1,'repository':repo,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'releases':records}
         path=f'repos/{repo}/contents/docs/downloads.json'
         current=subprocess.run(['gh','api',path],capture_output=True,text=True)

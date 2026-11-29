@@ -26,7 +26,7 @@ fi
 if [[ "${CUSTOM_MODE:-0}" == 1 ]]; then
   python3 "$ROOT/plugin_support.py" "$SOURCE"
 elif [[ "$PLATFORM" == x86 && "$PROFILE" == full ]]; then
-  FULL_PLUGIN_MODE=1 CUSTOM_PLUGINS=luci-app-passwall2,luci-app-ssr-plus CUSTOM_DEVICE=x86/64/generic python3 "$ROOT/plugin_support.py" "$SOURCE"
+  FULL_PLUGIN_MODE=1 CUSTOM_DEVICE=x86/64/generic python3 "$ROOT/plugin_support.py" "$SOURCE"
 fi
 python3 "$ROOT/build-support.py" fix-rust --source "$SOURCE"
 cp "$ROOT/requested.config" .config

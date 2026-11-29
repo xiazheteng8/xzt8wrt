@@ -82,10 +82,18 @@ def build_plan(platform, profile, scheduled, baseline, kernels):
     jobs, skipped = [], []
     for p, v in candidates:
         key = p + '/' + v
-        if scheduled and baseline.get(key, {}).get('fingerprint') == kernels[p]['fingerprint']:
+        kernel = kernels[p].copy()
+        if key == 'x86/full':
+            options = plugin_support.options()
+            sources = [options[name].get('source') for name in plugin_support.full_selection()]
+            recipe = config(p, v) + json.dumps(sources, sort_keys=True)
+            kernel['recipe_sha256'] = hashlib.sha256(recipe.encode() + plugin_support.OPENCLASH_PATCH.read_bytes()).hexdigest()
+        previous = baseline.get(key, {})
+        unchanged = all(previous.get(field) == kernel.get(field) for field in ('fingerprint', 'recipe_sha256'))
+        if scheduled and unchanged:
             skipped.append(key)
         else:
-            jobs.append({'platform': p, 'profile': v, 'kernel': kernels[p]})
+            jobs.append({'platform': p, 'profile': v, 'kernel': kernel})
     return jobs, skipped
 
 
@@ -154,9 +162,7 @@ def config(platform, profile, device=''):
     lines += (ROOT / 'seed.config').read_text().splitlines()
     lines += (ROOT / 'profiles' / (profile + '.config')).read_text().splitlines()
     if platform == 'x86' and profile == 'full' and os.environ.get('CUSTOM_MODE') != '1':
-        for entry in plugin_support.options().values():
-            if entry['supported']:
-                lines += ['CONFIG_PACKAGE_' + package + '=y' for package in entry['packages']]
+        lines += [f'CONFIG_PACKAGE_{package}=y' for package in plugin_support.packages(plugin_support.full_selection())]
         lines += ['CONFIG_PACKAGE_luci-app-passwall2_Basic_Core_Xray=y', 'CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Xray=y']
     if os.environ.get('CUSTOM_MODE') == '1':
         if profile != 'lite':

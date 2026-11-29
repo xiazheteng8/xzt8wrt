@@ -1,4 +1,5 @@
 """Convert verified x86 disk images without rebuilding or altering firmware."""
+from contextlib import ExitStack
 import gzip
 import hashlib
 import json
@@ -8,6 +9,14 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def convert(input_dir, output):
@@ -25,52 +34,74 @@ def convert(input_dir, output):
             raise ValueError('Unknown x86 firmware profile')
         images = [i for i in metadata['profiles']['generic']['images']
                   if i['type'] in ('combined', 'combined-efi') and i['name'].endswith('.img.gz')]
-        if {i['type'] for i in images} != {'combined', 'combined-efi'}:
-            raise ValueError('Both BIOS and EFI source images are required')
-        with tempfile.TemporaryDirectory() as temporary:
+        variants = {}
+        for item in images:
+            boot = 'uefi' if item['type'] == 'combined-efi' else 'bios'
+            filesystem = item.get('filesystem') or ('squashfs' if 'squashfs' in item['name'] else 'ext4')
+            variant = boot, filesystem
+            if variant in variants:
+                raise ValueError(f'Duplicate x86 disk image variant: {variant}')
+            variants[variant] = item
+        if set(variants) != {(boot, fs) for boot in ('bios', 'uefi') for fs in ('ext4', 'squashfs')}:
+            raise ValueError('Both BIOS and UEFI are required for ext4 and SquashFS')
+
+        prefix = f"xzt8wrt-{source['version']}-x86-generic-{flavor}"
+        with tempfile.TemporaryDirectory(dir=output) as temporary:
             temp = pathlib.Path(temporary)
-            raw_images = []
-            for item in images:
-                image = (directory / item['name']).resolve()
-                if not image.is_relative_to(directory.resolve()) or hashlib.sha256(image.read_bytes()).hexdigest() != item['sha256']:
-                    raise ValueError('Invalid source IMG checksum or path')
-                raw = temp / image.name[:-3]
-                with gzip.open(image, 'rb') as compressed, raw.open('wb') as uncompressed:
-                    shutil.copyfileobj(compressed, uncompressed)
-                raw_images.append((item, raw))
-            for fmt in ('img', 'qcow2', 'vmdk', 'vdi', 'vhdx'):
-                for original, raw in raw_images:
-                    boot = 'uefi' if original['type'] == 'combined-efi' else 'bios'
-                    filesystem = original.get('filesystem') or ('squashfs' if 'squashfs' in original['name'] else 'ext4')
-                    label = {'full': '高大全版', 'lite': '精简版'}.get(flavor, flavor)
-                    filename = f"xzt8wrt-{source['version']}-x86-generic-{flavor}-{fmt}-{boot}-{filesystem}.zip"
-                    destination = temp / (raw.stem + '.' + fmt)
-                    if fmt == 'img':
-                        destination = directory / original['name']
-                    else:
-                        args = ['qemu-img', 'convert', '-f', 'raw', '-O', fmt]
-                        if fmt == 'vmdk':
-                            args += ['-o', 'subformat=streamOptimized']
-                        subprocess.run([*args, str(raw), str(destination)], check=True)
-                        subprocess.run(['qemu-img', 'compare', '-f', 'raw', '-F', fmt, str(raw), str(destination)], check=True)
-                    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
-                    with zipfile.ZipFile(output / filename, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-                        archive.write(destination, destination.name)
-                        for name in ('source.json', '.config', 'requested.config', 'kernel-version.json', 'kernel-source.json',
-                                     'source-patches.diff', 'legacy-build-metadata.json', 'custom-build.json', 'full-plugins.json', 'xzt8wrt-build.json'):
-                            if (directory / name).is_file():
-                                archive.write(directory / name, name)
-                        archive.writestr('SHA256SUMS', digest + '  ' + destination.name + '\n')
-                        archive.writestr('使用说明.txt', f'此包仅包含 {fmt.upper()} / {boot.upper()} / {filesystem} 镜像。\nIMG 用于物理机写盘；QCOW2 用于 PVE/KVM；VMDK 用于 VMware；VDI 用于 VirtualBox；VHDX 用于 Hyper-V。\n请按启动方式和文件系统选择，不需要下载其他类型。\n')
-                    if fmt != 'img':
-                        destination.unlink()
-                    count += 1
-            # Replace the old combined download only after every separate image succeeds.
-            for ending in ('', '-qcow2', '-vmdk', '-vdi', '-vhdx'):
-                for old_label in (flavor, {'full': '高大全版', 'lite': '精简版'}.get(flavor, flavor)):
-                    (output / f"xzt8wrt-{source['version']}-x86-generic-{old_label}{ending}.zip").unlink(missing_ok=True)
+            raw_bundle = output / f'{prefix}.zip'
+            # Normal build packaging already contains the four verified physical images.
+            formats = ['qcow2', 'vmdk', 'vdi', 'vhdx']
+            if not raw_bundle.is_file():
+                formats.insert(0, 'img')
+            sums = {fmt: [] for fmt in formats}
+            with ExitStack() as stack:
+                archives = {
+                    fmt: stack.enter_context(zipfile.ZipFile(
+                        temp / f'{prefix}{"" if fmt == "img" else "-" + fmt}.zip',
+                        'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1))
+                    for fmt in formats
+                }
+                for (boot, fs), item in sorted(variants.items()):
+                    image = (directory / item['name']).resolve()
+                    if not image.is_relative_to(directory.resolve()) or file_hash(image) != item['sha256']:
+                        raise ValueError('Invalid source IMG checksum or path')
+                    raw = temp / 'disk.img'
+                    with gzip.open(image, 'rb') as compressed, raw.open('wb') as uncompressed:
+                        shutil.copyfileobj(compressed, uncompressed)
+                    for fmt, archive in archives.items():
+                        name = f'{boot}-{fs}.{fmt}' + ('.gz' if fmt == 'img' else '')
+                        destination = image if fmt == 'img' else temp / name
+                        if fmt != 'img':
+                            args = ['qemu-img', 'convert', '-f', 'raw', '-O', fmt]
+                            if fmt == 'vmdk':
+                                args += ['-o', 'subformat=streamOptimized']
+                            subprocess.run([*args, str(raw), str(destination)], check=True)
+                            subprocess.run(['qemu-img', 'compare', '-f', 'raw', '-F', fmt, str(raw), str(destination)], check=True)
+                        archive.write(destination, name)
+                        sums[fmt].append(file_hash(destination) + '  ' + name)
+                        if fmt != 'img':
+                            destination.unlink()
+                    raw.unlink()
+                for fmt, archive in archives.items():
+                    for name in ('source.json', '.config', 'requested.config', 'kernel-version.json', 'kernel-source.json',
+                                 'source-patches.diff', 'legacy-build-metadata.json', 'custom-build.json',
+                                 'full-plugins.json', 'xzt8wrt-build.json'):
+                        if (directory / name).is_file():
+                            archive.write(directory / name, name)
+                    archive.writestr('SHA256SUMS', '\n'.join(sums[fmt]) + '\n')
+                    archive.writestr('使用说明.txt',
+                        f'{fmt.upper()} 固件包。解压后按虚拟机或设备的 BIOS / UEFI 启动方式，'
+                        '以及所需的 ext4 / SquashFS 文件系统选择其中一份镜像。\n')
+            for path in temp.glob('*.zip'):
+                if path.stat().st_size >= 2 * 1024**3:
+                    raise ValueError('Grouped asset exceeds the GitHub Release asset limit: ' + path.name)
+                path.replace(output / path.name)
+                count += 1
     if count:
-        (output / 'SHA256SUMS').write_text('\n'.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name for p in sorted(output.glob('*.zip'))) + '\n')
+        for path in output.glob('*-x86-*.zip'):
+            if path.stat().st_size >= 2 * 1024**3:
+                raise ValueError('Grouped asset exceeds the GitHub Release asset limit: ' + path.name)
+        (output / 'SHA256SUMS').write_text('\n'.join(file_hash(p) + '  ' + p.name for p in sorted(output.glob('*.zip'))) + '\n')
     print(f'Generated {count} verified virtual disk download bundles')
 
 

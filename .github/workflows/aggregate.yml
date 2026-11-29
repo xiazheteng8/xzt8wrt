@@ -1,4 +1,4 @@
-name: 汇总最新成功固件
+name: 发布本轮成功固件
 on:
   repository_dispatch:
     types: [firmware-ready]
@@ -13,7 +13,7 @@ permissions:
   contents: write
 concurrency:
   # Coalesce pending notifications; each run reads ALL ready artifacts from the source run.
-  group: xzt8wrt-release-snapshot
+  group: xzt8wrt-release-source-${{ github.event.client_payload.run_id || inputs.source_run }}
   cancel-in-progress: false
 jobs:
   publish:
@@ -42,7 +42,7 @@ jobs:
           run-id: ${{ github.event.client_payload.run_id || inputs.source_run }}
           pattern: xzt8wrt-[0-9]*
           path: release-input
-      - name: 校验、打包并汇总最新成功固件
+      - name: 校验、打包并发布本轮成功固件
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

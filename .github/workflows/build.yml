@@ -129,6 +129,13 @@ jobs:
           SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
           SOURCE_KERNEL: ${{ toJSON(matrix.kernel) }}
           PREPARE_ONLY: ${{ inputs.configure_only && '1' || '0' }}
+      - name: Boot and verify the newly built x86 image
+        if: ${{ matrix.platform == 'x86' && !inputs.configure_only }}
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          sudo apt-get install -y qemu-system-x86 qemu-utils
+          python3 verify-x86.py --profile "$PROFILE" --artifacts "artifacts/x86-$PROFILE"
       - name: Upload firmware and configuration
         if: ${{ success() && !inputs.configure_only }}
         uses: actions/upload-artifact@v4
@@ -158,4 +165,5 @@ jobs:
             immortalwrt/arm-adaptation.json
             immortalwrt/arm-adaptation.diff
             immortalwrt/logs/
+            boot.log
           include-hidden-files: true

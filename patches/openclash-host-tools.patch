@@ -1,0 +1,7 @@
+--- a/Makefile
++++ b/Makefile
+@@ -3,3 +3,4 @@
+ PKG_NAME:=luci-app-openclash
+ PKG_VERSION:=0.48.002
+ PKG_MAINTAINER:=vernesong <https://github.com/vernesong/OpenClash>
++PKG_BUILD_DEPENDS:=luci-base/host

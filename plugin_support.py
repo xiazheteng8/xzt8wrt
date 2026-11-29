@@ -7,6 +7,7 @@ import shutil
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent
+OPENCLASH_PATCH = ROOT / 'patches/openclash-host-tools.patch'
 BASE = ['luci', 'luci-ssl', 'luci-i18n-base-zh-cn', 'luci-app-firewall',
         'luci-app-package-manager', 'luci-app-wol', 'luci-app-ddns-go', 'curl', 'ca-bundle', 'dnsmasq-full', 'smartdns', 'luci-app-smartdns']
 
@@ -25,6 +26,10 @@ def selection(raw):
 
 def identity(uid, names):
     return hashlib.sha256((uid + '\n' + ','.join(sorted(names)) + '\nv1').encode()).hexdigest()[:32]
+
+
+def full_selection():
+    return sorted(p['id'] for p in options().values() if p['supported'])
 
 
 def packages(names):
@@ -60,28 +65,34 @@ def source_config(lines, raw):
 
 
 def install_source(source, raw, uid):
-    names = selection(raw)
-    if os.environ.get('FULL_PLUGIN_MODE') == '1':
-        names = sorted(p['id'] for p in options().values() if p['supported'])
+    full_mode = os.environ.get('FULL_PLUGIN_MODE') == '1'
+    names = full_selection() if full_mode else selection(raw)
     records = []
     for name in names:
         ref = options()[name].get('source')
         if not ref:
             continue
         checkout = source.parent / 'custom-plugin-sources' / name
-        if not checkout.exists():
-            checkout.mkdir(parents=True)
+        if not (checkout / '.git').is_dir():
+            checkout.mkdir(parents=True, exist_ok=True)
             subprocess.run(['git', 'init', str(checkout)], check=True)
+        head = subprocess.run(['git', '-C', str(checkout), 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True)
+        if head.stdout.strip() != ref['commit']:
             subprocess.run(['git', '-C', str(checkout), 'fetch', '--depth', '1', ref['url'], ref['commit']], check=True)
             subprocess.run(['git', '-C', str(checkout), 'checkout', '--detach', 'FETCH_HEAD'], check=True)
         actual = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
         if actual != ref['commit']:
             raise ValueError('Custom plugin source commit mismatch')
         destination = source / 'package/xzt8wrt-custom' / name
-        if not destination.exists():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(checkout / ref['directory'], destination)
-        records.append({'package': name, **ref})
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            shutil.rmtree(destination)
+        shutil.copytree(checkout / ref['directory'], destination)
+        record = {'package': name, **ref}
+        if name == 'luci-app-openclash':
+            subprocess.run(['patch', '--batch', '-p1', '-i', str(OPENCLASH_PATCH)], cwd=destination, check=True)
+            record['local_patch_sha256'] = hashlib.sha256(OPENCLASH_PATCH.read_bytes()).hexdigest()
+        records.append(record)
     metadata = {'schema': 1, 'device': uid, 'plugins': names, 'packages': packages(names),
                 'signature': identity(uid, names), 'method': 'source', 'external_sources': records}
     metadata_file = 'full-plugins.json' if os.environ.get('FULL_PLUGIN_MODE') == '1' else 'custom-build.json'

@@ -928,6 +928,62 @@
         "commit": "6fbc9f563c9e7cd3b65061fba13ffc62666066aa",
         "directory": "luci-app-ssr-plus"
       }
+    },
+    {
+      "id": "luci-app-openclash",
+      "name": "OpenClash",
+      "supported": true,
+      "packages": [
+        "luci-app-openclash",
+        "luci-compat",
+        "kmod-nft-tproxy"
+      ],
+      "external": true,
+      "source": {
+        "url": "https://github.com/vernesong/OpenClash.git",
+        "commit": "e553e82e01c697aefbe1555261a503f425e00ccd",
+        "directory": "luci-app-openclash"
+      }
+    },
+    {
+      "id": "luci-app-https-dns-proxy",
+      "name": "HTTPS DNS Proxy（DoH）",
+      "supported": true,
+      "packages": [
+        "luci-app-https-dns-proxy"
+      ]
+    },
+    {
+      "id": "luci-app-omcproxy",
+      "name": "omcproxy（IPTV 组播）",
+      "supported": true,
+      "packages": [
+        "luci-app-omcproxy"
+      ]
+    },
+    {
+      "id": "luci-app-openlist",
+      "name": "OpenList（网盘与文件分享）",
+      "supported": true,
+      "packages": [
+        "luci-app-openlist"
+      ]
+    },
+    {
+      "id": "mosdns",
+      "name": "MosDNS（配置文件管理）",
+      "supported": true,
+      "packages": [
+        "mosdns"
+      ]
+    },
+    {
+      "id": "socat",
+      "name": "socat（端口转发命令行）",
+      "supported": true,
+      "packages": [
+        "socat"
+      ]
     }
   ]
 }

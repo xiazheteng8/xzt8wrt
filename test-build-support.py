@@ -186,7 +186,9 @@ class BuildSupportTests(unittest.TestCase):
                 config = support.config(platform, profile)
                 self.assertIn('CONFIG_PACKAGE_luci-app-passwall=y', config)
                 self.assertIn('CONFIG_PACKAGE_luci-app-ddns-go=y', config)
-                self.assertIn('# CONFIG_PACKAGE_luci-app-openclash is not set', config)
+                for package in ('luci-app-openclash', 'luci-app-openlist', 'mosdns', 'socat'):
+                    option = f'CONFIG_PACKAGE_{package}=y'
+                    self.assertEqual(option in config, (platform, profile) == ('x86', 'full'))
                 if platform != 'x86':
                     self.assertNotIn('CONFIG_TARGET_x86', config)
                     self.assertNotIn('CONFIG_PACKAGE_kmod-igc', config)
@@ -200,6 +202,9 @@ class BuildSupportTests(unittest.TestCase):
         kernels = {p: {'fingerprint': '6.12.103-r1'} for p in support.TARGETS}
         baseline = {p + '/' + v: {'fingerprint': '6.12.103-r1'} for p, v in
                     [('x86','full'), ('x86','lite'), ('rockchip','full'), ('rockchip','lite'), ('filogic','lite')]}
+        jobs, _ = support.build_plan('x86', 'full', True, baseline, kernels)
+        self.assertEqual([j['profile'] for j in jobs], ['full'])
+        baseline['x86/full'] = jobs[0]['kernel']
         jobs, skipped = support.build_plan('all', 'both', True, baseline, kernels)
         self.assertEqual(jobs, [])
         self.assertEqual(len(skipped), 5)
