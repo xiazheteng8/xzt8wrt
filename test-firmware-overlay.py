@@ -24,6 +24,13 @@ class OverlayTests(unittest.TestCase):
                 self.assertTrue((p/'etc/rc.d/S18xzt8wrt-network').is_symlink())
                 self.assertNotIn('file',acl['luci-app-xzt8wrt-setup']['write'])
                 self.assertEqual((p/'usr/sbin/xzt8wrt-expand-root').exists(),platform=='x86')
-                if platform=='x86':self.assertTrue((p/'etc/rc.d/S19xzt8wrt-expand-root').is_symlink())
+                topology = p/'etc/uci-defaults/98-xzt8wrt-x86-topology'
+                self.assertEqual(topology.exists(), platform == 'x86')
+                metadata = json.loads((p/'etc/xzt8wrt-build.json').read_text())
+                self.assertEqual('auto-x86-topology-v1' in metadata['features'], platform == 'x86')
+                if platform == 'x86':
+                    self.assertTrue((p/'etc/rc.d/S19xzt8wrt-expand-root').is_symlink())
+                    self.assertIn('192.168.11.2',(p/'etc/banner').read_text())
+                    self.assertIn('[ -s /etc/config/network ] ||', (p/'etc/board.d/99-xzt8wrt-address').read_text())
 
 if __name__=='__main__':unittest.main()

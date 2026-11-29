@@ -105,7 +105,11 @@ return view.extend({
   var old=asList(uci.get('network','lan','ipaddr'))[0]||'192.168.11.1/24', parts=old.split('/');
   var mode=E('select',{'id':'xzt-mode','class':'cbi-input-select'},[E('option',{'value':'bypass'},'旁路由 · 单网口也可用（保留 LAN，不创建 WAN）'),E('option',{'value':'dhcp'},'主路由 · WAN 从上级自动获取地址（DHCP）'),E('option',{'value':'pppoe'},'主路由 · 宽带拨号（PPPoE）')]);
   var wan=E('select',{'id':'xzt-wan','class':'cbi-input-select'},devices.map(function(d){return E('option',{'value':d.getName()},d.getName());}));
-  if(names.includes(uci.get('network','wan','device')))wan.value=uci.get('network','wan','device');
+  var configuredWan=uci.get('network','wan','device'), configuredProto=uci.get('network','wan','proto');
+  if(names.includes(configuredWan)){
+   wan.value=configuredWan;
+   if(configuredProto==='dhcp'||configuredProto==='pppoe')mode.value=configuredProto;
+  }
   var wanBox=E('div',{},[E('p',{},'请选择连接光猫或上级路由器的 WAN 网口；它必须独立于当前 LAN 管理连接。'),E('label',{},['WAN 网口 ',wan])]);
   var account=E('div',{},[field('xzt-user','宽带账号'),field('xzt-pass','宽带密码','password')]);
   var gateway=field('xzt-gw','上级路由器 IP / 默认网关','text',uci.get('network','lan','gateway')||'');
@@ -136,6 +140,6 @@ return view.extend({
     })},'保存并应用（带回滚）')]) ]));
    }catch(e){ui.addNotification(null,E('p',{},e.message),'error');}
   })},'下一步：检查配置');
-  return E('div',{},[E('h2',{},'xzt8wrt · 上网设置向导'),E('p',{},'① 选择模式 → ② 填写地址 → ③ 检查并应用。建议先完成向导，再配置代理与 DNS 插件。'),pending?E('p',{'class':'alert-message warning'},'当前有未应用的配置。请先处理页面右上角的待应用更改，再刷新向导。'):E('span'),E('label',{},['工作模式 ',mode]),note,field('xzt-ip','本机管理 IP','text',parts[0]),field('xzt-prefix','子网前缀长度（通常 24）','number',parts[1]||'24'),gateway,field('xzt-dns','DNS 上游（SmartDNS 留空使用预设；关闭时由网关/DHCP提供）','text',asList(uci.get('network','lan','dns')).join(' ')),natBox,E('p',{},''),smartBox,wanBox,account,E('p',{},'访问 http://xzt8.wrt/cgi-bin/luci/admin/setup 需让客户端 DNS 指向本机，或在主路由添加相同本地解析。浏览器安全 DNS/DoH 可能绕过本地解析。默认管理 IP：192.168.11.1。如果上级路由器也是此地址，旁路由请改用未占用的地址，例如 192.168.11.2。'),E('p',{},'存储：x86 ext4 镜像会尝试扩展启动盘最后的根分区；新装 Docker 使用 /srv/docker，共享扩容后的剩余空间；虚拟机请先在宿主机扩大虚拟硬盘。其他分区、ARM 闪存和 SquashFS 不自动调整。'),go]);
+  return E('div',{},[E('h2',{},'xzt8wrt · 上网设置向导'),E('p',{},'① 选择模式 → ② 填写地址 → ③ 检查并应用。建议先完成向导，再配置代理与 DNS 插件。'),pending?E('p',{'class':'alert-message warning'},'当前有未应用的配置。请先处理页面右上角的待应用更改，再刷新向导。'):E('span'),E('label',{},['工作模式 ',mode]),note,field('xzt-ip','本机管理 IP','text',parts[0]),field('xzt-prefix','子网前缀长度（通常 24）','number',parts[1]||'24'),gateway,field('xzt-dns','DNS 上游（SmartDNS 留空使用预设；关闭时由网关/DHCP提供）','text',asList(uci.get('network','lan','dns')).join(' ')),natBox,E('p',{},''),smartBox,wanBox,account,E('p',{},'访问 http://xzt8.wrt/cgi-bin/luci/admin/setup 需让客户端 DNS 指向本机，或在主路由添加相同本地解析。浏览器安全 DNS/DoH 可能绕过本地解析。x86 新装默认单网口用 192.168.11.2，多网口用 192.168.11.1。若地址已占用或上级网段不同，请用向导修改 LAN 地址和上级网关。'),E('p',{},'存储：x86 ext4 镜像会尝试扩展启动盘最后的根分区；新装 Docker 使用 /srv/docker，共享扩容后的剩余空间；虚拟机请先在宿主机扩大虚拟硬盘。其他分区、ARM 闪存和 SquashFS 不自动调整。'),go]);
  }
 });

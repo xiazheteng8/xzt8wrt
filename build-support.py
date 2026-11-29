@@ -83,11 +83,12 @@ def build_plan(platform, profile, scheduled, baseline, kernels):
     for p, v in candidates:
         key = p + '/' + v
         kernel = kernels[p].copy()
-        if key == 'x86/full':
-            options = plugin_support.options()
-            sources = [options[name].get('source') for name in plugin_support.full_selection()]
-            recipe = config(p, v) + json.dumps(sources, sort_keys=True)
-            kernel['recipe_sha256'] = hashlib.sha256(recipe.encode() + plugin_support.OPENCLASH_PATCH.read_bytes()).hexdigest()
+        if p == 'x86':
+            inputs = [config(p, v).encode(), (ROOT / 'x86-firstboot.sh').read_bytes(),
+                      (ROOT / 'firmware-overlay.py').read_bytes(), (ROOT / 'setup-wizard.js').read_bytes()]
+            if v == 'full':
+                inputs.extend((plugin_support.OPENCLASH_PATCH.read_bytes(), (ROOT / 'docs/plugins.json').read_bytes()))
+            kernel['recipe_sha256'] = hashlib.sha256(b'\0'.join(inputs)).hexdigest()
         previous = baseline.get(key, {})
         unchanged = all(previous.get(field) == kernel.get(field) for field in ('fingerprint', 'recipe_sha256'))
         if scheduled and unchanged:

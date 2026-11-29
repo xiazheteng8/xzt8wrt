@@ -8,7 +8,8 @@ ART = '               __  ____                __ \n   _  ______  / /_( __ )_    
 
 def banner(version, platform, profile):
     label = {'full':'高大全版','lite':'精简版'}.get(profile,profile)
-    return '\n' + '\n'.join(line.rstrip() for line in ART.splitlines()) + '\n' + '\n           BE FREE AND UNAFRAID\n' + ' ' + '-'*57 + '\n xzt8wrt / ImmortalWrt ' + version + ' / ' + label + '\n 平台：' + platform + ' · 默认 IP：192.168.11.1\n 首次登录：LuCI → 设置向导（已有配置以实际地址为准）\n' + ' ' + '-'*57 + '\n'
+    address = '单网口 192.168.11.2 / 多网口 192.168.11.1' if platform == 'x86' else '192.168.11.1'
+    return '\n' + '\n'.join(line.rstrip() for line in ART.splitlines()) + '\n' + '\n           BE FREE AND UNAFRAID\n' + ' ' + '-'*57 + '\n xzt8wrt / ImmortalWrt ' + version + ' / ' + label + '\n 平台：' + platform + ' · 默认 IP：' + address + '\n 首次登录：LuCI → 设置向导（已有配置以实际地址为准）\n' + ' ' + '-'*57 + '\n'
 
 def install(output, version, platform, profile):
     def put(name, content, mode=0o644):
@@ -17,7 +18,7 @@ def install(output, version, platform, profile):
         path.write_text(content)
         path.chmod(mode)
     put('etc/banner',banner(version,platform,profile))
-    put('etc/xzt8wrt-build.json',json.dumps({'version':version,'platform':platform,'profile':profile,'wizard':2,'features':['single-lan-v2','smartdns-defaults-v1','admin-domain-v1'] + (['ext4-grow-v1'] if platform == 'x86' else [])},ensure_ascii=False,indent=2)+'\n')
+    put('etc/xzt8wrt-build.json',json.dumps({'version':version,'platform':platform,'profile':profile,'wizard':2,'features':['single-lan-v2','smartdns-defaults-v1','admin-domain-v1'] + (['ext4-grow-v1', 'auto-x86-topology-v1'] if platform == 'x86' else [])},ensure_ascii=False,indent=2)+'\n')
     put('www/luci-static/resources/view/xzt8wrt/setup.js',(ROOT/'setup-wizard.js').read_text())
     put('www/index.html', '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/cgi-bin/luci/admin/setup"><title>xzt8wrt 设置向导</title></head><body><a href="/cgi-bin/luci/admin/setup">打开 xzt8wrt 设置向导</a></body></html>')
     menu={'admin/setup':{'title':'设置向导','order':1,'action':{'type':'view','path':'xzt8wrt/setup'},'depends':{'acl':['luci-app-xzt8wrt-setup']}}}
@@ -40,8 +41,9 @@ def install(output, version, platform, profile):
 board_config_update
 ucidef_set_interface lan ipaddr 192.168.11.1 netmask 255.255.255.0
 board_config_flush
-''',0o755)
+''' + ('[ -s /etc/config/network ] || : > /tmp/xzt8wrt-fresh-x86-network\n' if platform == 'x86' else ''), 0o755)
     if platform == 'x86':
+        put('etc/uci-defaults/98-xzt8wrt-x86-topology', (ROOT/'x86-firstboot.sh').read_text(), 0o755)
         put('usr/sbin/xzt8wrt-expand-root',(ROOT/'expand-root.sh').read_text(),0o755)
         put('etc/init.d/xzt8wrt-expand-root', '''#!/bin/sh /etc/rc.common
 START=19

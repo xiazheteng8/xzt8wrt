@@ -1,11 +1,15 @@
-name: 验证 x86 开机与单网口客户端转发
+name: 验证 x86 开机与网口拓扑
 on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: '留空测试已发布镜像，或填写 Build xzt8wrt 运行编号以验证准确的产物'
+        description: '留空测试已发布镜像，或填写 Build xzt8wrt 运行编号'
         type: string
         required: false
+      sample_topology:
+        description: '用官方 ImageBuilder 组装临时镜像，验证当前分支的单网口和双网口首启配置'
+        type: boolean
+        default: false
       profile:
         description: '固件版本'
         type: choice
@@ -17,7 +21,7 @@ permissions:
 jobs:
   boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: 核对原构建
@@ -45,16 +49,34 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils dnsutils iproute2
           test -c /dev/net/tun
-      - name: 校验镜像，启动 QEMU 与独立客户端验证实际转发
+      - name: 组装待验证的新网络镜像
+        if: inputs.sample_topology
+        env:
+          SELECT_DEVICE: x86/64/generic
+          SELECT_VERSION: latest
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          test -z "$SOURCE_RUN"
+          sudo apt-get install -y build-essential file gawk gettext rsync unzip zstd xz-utils
+          python3 custom-build.py plan
+          python3 custom-build.py fast
+      - name: 校验并启动实际镜像
         env:
           PROFILE: ${{ inputs.profile }}
           SOURCE_RUN: ${{ inputs.source_run }}
+          SAMPLE_TOPOLOGY: ${{ inputs.sample_topology }}
         run: |
           args=(--profile "$PROFILE" --single-lan)
-          if [[ -n "$SOURCE_RUN" ]]; then args+=(--artifacts firmware-artifact); fi
+          if [[ "$SAMPLE_TOPOLOGY" == true ]]; then
+            args=(--profile lite --artifacts imagebuilder/bin/targets/x86/64 --expect-auto-topology)
+          elif [[ -n "$SOURCE_RUN" ]]; then
+            args+=(--artifacts firmware-artifact)
+          fi
           sudo env PATH="$PATH" python3 verify-x86.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: actual-x86-boot-log
-          path: boot.log
+          path: |
+            boot.log
+            boot-multi.log

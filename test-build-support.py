@@ -202,9 +202,9 @@ class BuildSupportTests(unittest.TestCase):
         kernels = {p: {'fingerprint': '6.12.103-r1'} for p in support.TARGETS}
         baseline = {p + '/' + v: {'fingerprint': '6.12.103-r1'} for p, v in
                     [('x86','full'), ('x86','lite'), ('rockchip','full'), ('rockchip','lite'), ('filogic','lite')]}
-        jobs, _ = support.build_plan('x86', 'full', True, baseline, kernels)
-        self.assertEqual([j['profile'] for j in jobs], ['full'])
-        baseline['x86/full'] = jobs[0]['kernel']
+        jobs, _ = support.build_plan('x86', 'both', True, baseline, kernels)
+        self.assertEqual([j['profile'] for j in jobs], ['full', 'lite'])
+        baseline.update({'x86/' + j['profile']: j['kernel'] for j in jobs})
         jobs, skipped = support.build_plan('all', 'both', True, baseline, kernels)
         self.assertEqual(jobs, [])
         self.assertEqual(len(skipped), 5)

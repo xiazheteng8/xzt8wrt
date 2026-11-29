@@ -54,7 +54,7 @@ def extract(output, artifacts, profile):
 
 
 @contextmanager
-def single_lan_fixture():
+def lan_fixture(multi=False):
     upstream, client = (f'xzt-{role}-{os.getpid()}' for role in ('up', 'client'))
     namespaces = []
     server = None
@@ -80,7 +80,7 @@ def single_lan_fixture():
                 ip('-n', upstream, 'link', 'set', interface, 'up')
             ip('-n', client, 'addr', 'add', '192.168.11.100/24', 'dev', 'eth0')
             ip('-n', client, 'link', 'set', 'eth0', 'up')
-            ip('-n', client, 'route', 'add', 'default', 'via', '192.168.11.2')
+            ip('-n', client, 'route', 'add', 'default', 'via', '192.168.11.1' if multi else '192.168.11.2')
             (root / 'client-forwarding').write_text('xzt8wrt forwarded and NATed the client\n')
             with (root / 'http.log').open('w+') as http_log:
                 server = subprocess.Popen(['ip', 'netns', 'exec', upstream, 'python3', '-u', '-m',
@@ -101,23 +101,26 @@ def single_lan_fixture():
                     subprocess.run(['ip', 'netns', 'del', namespace], check=False)
 
 
-def check_client(fixture):
+def check_client(fixture, multi=False):
     _, client, http_log = fixture
     route = subprocess.check_output(['ip', '-n', client, 'route', 'get', '198.18.0.1'], text=True)
-    if 'via 192.168.11.2' not in route:
+    gateway = '192.168.11.1' if multi else '192.168.11.2'
+    if 'via ' + gateway not in route:
         raise RuntimeError('Client bypassed the guest instead of using it as its gateway')
     prefix = ['ip', 'netns', 'exec', client]
     body = subprocess.check_output([*prefix, 'curl', '-fsS', '--noproxy', '*', '--max-time', '5',
         '--retry', '6', '--retry-all-errors', 'http://198.18.0.1:18081/client-forwarding'], text=True)
     if body != 'xzt8wrt forwarded and NATed the client\n':
         raise RuntimeError('Client HTTP response did not match the upstream fixture')
-    if not re.search(r'^192\.168\.11\.2 .*GET /client-forwarding', http_log.read_text(), re.M):
+    requests = [line for line in http_log.read_text().splitlines() if 'GET /client-forwarding' in line]
+    if not requests or (not multi and not requests[-1].startswith(gateway + ' ')):
         raise RuntimeError('Upstream did not observe the gateway as the NAT source')
     answer = subprocess.check_output([*prefix, 'dig', '+short', '+time=3', '+tries=3',
-        '@192.168.11.2', 'xzt8.wrt', 'A'], text=True).split()
-    if answer != ['192.168.11.2']:
+        '@' + gateway, 'xzt8.wrt', 'A'], text=True).split()
+    if answer != [gateway]:
         raise RuntimeError('Client DNS did not resolve the new management address')
-    print('SINGLE_LAN_CLIENT_FORWARDING_NAT_DNS_PASSED', flush=True)
+    result = 'MULTI_PORT_LAN_WAN_DHCP_FORWARDING_PASSED' if multi else 'SINGLE_LAN_CLIENT_FORWARDING_NAT_DNS_PASSED'
+    print(result, flush=True)
 
 
 def wizard_command(snapshot):
@@ -184,7 +187,7 @@ test "$(cat /proc/sys/net/ipv4/conf/all/accept_redirects)" = 0
 """
 
 
-def verify(full, required_packages, fixture=None):
+def verify(full, required_packages, fixture=None, *, multi=False, require_auto=False):
     class Fixture(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             body = b'xzt8wrt-network-ok\n'
@@ -204,10 +207,14 @@ def verify(full, required_packages, fixture=None):
         *prefix, 'qemu-system-x86_64', '-accel', 'tcg', '-m', '1024', '-smp', '2',
         '-drive', 'file=firmware.img,format=raw,if=virtio',
         '-netdev', network,
-        '-device', 'virtio-net-pci,netdev=n0', '-nographic', '-monitor', 'none', '-no-reboot',
+        '-device', 'virtio-net-pci,netdev=n0',
+        '-snapshot', '-nographic', '-monitor', 'none', '-no-reboot',
     ]
+    if multi:
+        command += ['-netdev', 'user,id=n1,net=172.31.60.0/24,host=172.31.60.2',
+                    '-device', 'virtio-net-pci,netdev=n1']
     vm = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    log = open('boot.log', 'wb')
+    log = open('boot-multi.log' if multi else 'boot.log', 'wb')
     buffer = b''
     prompt = rb'root@[^\r\n]+:[^\r\n]*#'
 
@@ -261,12 +268,17 @@ def verify(full, required_packages, fixture=None):
 
     try:
         wait(prompt, 240, activate=True)
-        script='''set -ex
+        script = f'multi={int(multi)}\nrequire_auto={int(require_auto)}\n' + r'''set -ex
 sleep 15
 cat /etc/banner
 grep -q 'BE FREE AND UNAFRAID' /etc/banner
 grep -q 'xzt8wrt / ImmortalWrt' /etc/banner
-case "$(uci -q get network.lan.ipaddr)" in 192.168.11.1|192.168.11.1/24) ;; *) echo WRONG_DEFAULT_IP; exit 1;; esac
+auto=0
+if grep -q auto-x86-topology-v1 /etc/xzt8wrt-build.json; then auto=1; fi
+if [ "$require_auto" = 1 ]; then test "$auto" = 1; fi
+expected=192.168.11.1
+if [ "$auto" = 1 ] && [ "$multi" = 0 ]; then expected=192.168.11.2; fi
+case "$(uci -q get network.lan.ipaddr)" in "$expected"|"$expected/24") ;; *) echo WRONG_DEFAULT_IP; exit 1;; esac
 test -s /www/luci-static/resources/view/xzt8wrt/setup.js
 test -s /usr/share/luci/menu.d/luci-app-xzt8wrt-setup.json
 test -s /usr/share/rpcd/acl.d/luci-app-xzt8wrt-setup.json
@@ -339,8 +351,45 @@ for service in openclash mosdns https-dns-proxy omcproxy openlist socat passwall
  fi
 done
 """
-        if fixture:
-            snapshot = run_guest(script + snapshot_script, rb'\r?\nXZT_CONFIG:([A-Za-z0-9+/=]+)\r?\n')
+        if multi:
+            run_guest(script + r'''test "$(uci get network.wan.proto)" = dhcp
+wan=$(uci get network.wan.device)
+bridge=$(uci show network | sed -n "s/^network\.\(.*\)\.name='br-lan'$/\1/p" | head -n 1)
+lan_ports=$(uci get "network.$bridge.ports")
+test -n "$lan_ports"
+if printf '%s\n' "$lan_ports" | tr ' ' '\n' | grep -Fxq "$wan"; then exit 1; fi
+test "$(uci -q get dhcp.lan.ignore || echo 0)" = 0
+wan_zone=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p")
+test "$(uci get "firewall.$wan_zone.masq")" = 1
+ready=0
+for attempt in $(seq 1 30); do
+ if ip route | grep -q 'default via 172.31.60.2'; then ready=1; break; fi
+ sleep 1
+done
+test "$ready" = 1
+ip -4 addr show dev "$wan" | grep 'inet 172.31.60.'
+''')
+            check_client(fixture, multi=True)
+        elif fixture:
+            run_guest(script + r'''if [ "$auto" = 1 ]; then
+ test "$(uci get dhcp.lan.ignore)" = 1
+ for option in ra dhcpv6 ndp; do test "$(uci get "dhcp.lan.$option")" = disabled; done
+ test -z "$(uci -q get network.wan.device)"
+ test -z "$(uci -q get network.wan6.device)"
+ test -z "$(uci -q get network.lan.gateway)"
+ lan_zone=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='lan'$/\1/p")
+ test "$(uci get "firewall.$lan_zone.forward")" = ACCEPT
+ test "$(uci get "firewall.$lan_zone.masq")" = 1
+ uci set network.lan.gateway=192.168.11.254
+ uci commit network
+ /etc/init.d/network reload
+ sleep 5
+ ip route | grep 'default via 192.168.11.254'
+fi
+''')
+            if require_auto:
+                check_client(fixture)
+            snapshot = run_guest('set -ex\n' + snapshot_script, rb'\r?\nXZT_CONFIG:([A-Za-z0-9+/=]+)\r?\n')
             run_guest(wizard_command(json.loads(base64.b64decode(snapshot))))
             check_client(fixture)
         else:
@@ -360,6 +409,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--artifacts', type=Path)
     parser.add_argument('--single-lan', action='store_true')
+    parser.add_argument('--expect-auto-topology', action='store_true',
+                        help='Require first-boot auto mode and also test two attached ports')
     parser.add_argument('--profile', choices=['lite', 'full'], default='lite')
     args = parser.parse_args()
     with open('firmware.img', 'wb') as output:
@@ -368,9 +419,13 @@ def main():
     full = args.profile == 'full' and args.artifacts is not None
     infrastructure = ['docker', 'dockerd', 'luci-app-dockerman', 'luci-app-openvpn',
                       'luci-app-pbr', 'luci-app-sqm', 'luci-proto-wireguard']
-    fixture = single_lan_fixture() if args.single_lan else nullcontext()
+    required_packages = sorted(set(packages(full_selection()) + infrastructure)) if full else []
+    fixture = lan_fixture() if args.single_lan or args.expect_auto_topology else nullcontext()
     with fixture as network:
-        verify(full, sorted(set(packages(full_selection()) + infrastructure)) if full else [], network)
+        verify(full, required_packages, network, require_auto=args.expect_auto_topology)
+    if args.expect_auto_topology:
+        with lan_fixture(multi=True) as network:
+            verify(full, required_packages, network, multi=True, require_auto=True)
 
 
 if __name__ == '__main__':
