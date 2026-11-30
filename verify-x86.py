@@ -355,7 +355,7 @@ done
             script += r'''test -x /usr/libexec/qemu-ga/shutdown
 test -x /usr/libexec/open-vm-tools/shutdown
 test "$(readlink /sbin/shutdown)" = /usr/libexec/qemu-ga/shutdown
-test -x /usr/bin/node
+/usr/bin/node --version
 '''
         if multi:
             run_guest(script + r'''test "$(uci get network.wan.proto)" = dhcp

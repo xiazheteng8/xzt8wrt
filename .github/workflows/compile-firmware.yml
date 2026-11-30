@@ -94,7 +94,7 @@ jobs:
 
   image:
     needs: bootstrap
-    if: always() && (needs.bootstrap.result == 'success' || needs.bootstrap.result == 'skipped')
+    if: ${{ !cancelled() && (needs.bootstrap.result == 'success' || needs.bootstrap.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
@@ -118,7 +118,7 @@ jobs:
         if: needs.bootstrap.result == 'success'
         id: package-state
         with:
-          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v2-${{ hashFiles('profiles/x86-full-conflicts.config', 'patches/guest-shutdown-alternatives.patch') }}
+          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v3-${{ hashFiles('profiles/x86-full-conflicts.config', 'patches/guest-shutdown-alternatives.patch', 'patches/node-cached-install.mk') }}
           path: x86-full-packages.tar.zst
       - uses: actions/cache/restore@v4
         if: needs.bootstrap.result == 'success' && steps.package-state.outputs.cache-hit != 'true'
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/cache/save@v4
         if: needs.bootstrap.result == 'success' && steps.package-state.outputs.cache-hit != 'true'
         with:
-          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v2-${{ hashFiles('profiles/x86-full-conflicts.config', 'patches/guest-shutdown-alternatives.patch') }}
+          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v3-${{ hashFiles('profiles/x86-full-conflicts.config', 'patches/guest-shutdown-alternatives.patch', 'patches/node-cached-install.mk') }}
           path: x86-full-packages.tar.zst
       - name: Install the x86 full packages and assemble the image
         if: needs.bootstrap.result == 'success'

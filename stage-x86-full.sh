@@ -24,20 +24,36 @@ case "${1:?Specify configure, packages or image}" in
     fi
     node_dir="$(dirname "${node_stamps[0]}")"
     test -x "$node_dir/ipkg-install/usr/bin/node"
-    # OpenWrt's normal preparation hash includes source mtimes. A fresh checkout
-    # changes them even for identical input, so retain the stamp from this exact cache key.
-    touch "$node_dir/.no_autorebuild"
-    original="$(stat -c %y "$node_dir/.built")"
-    timeout 15m make -j"${JOBS:-4}" package/feeds/packages/node/compile BUILD_LOG=1
-    test "$(stat -c %y "$node_dir/.built")" = "$original"
-    echo "Restored Node.js was packaged without recompiling it."
+    saved=".xzt8wrt-node/${node_dir##*/}"
+    mkdir -p "$saved"
+    cp -a "$node_dir/ipkg-install/." "$saved/"
+    original="$(sha256sum "$saved/usr/bin/node")"
+    original="${original%% *}"
+    node_recipe=feeds/packages/lang/node/node/Makefile
+    python3 - "$node_recipe" "$root/patches/node-cached-install.mk" <<'PY_NODE'
+from pathlib import Path
+import sys
+
+recipe, fragment = map(Path, sys.argv[1:])
+text = recipe.read_text()
+target = '$(eval $(call BuildPackage,node))'
+if text.count(target) != 1:
+    raise SystemExit('Cannot locate the pinned OpenWrt Node.js package declaration')
+recipe.write_text(text.replace(target, fragment.read_text() + '\n' + target))
+PY_NODE
+    git -C feeds/packages diff -- lang/node/node/Makefile >> source-patches.diff
+    timeout 20m make -j"${JOBS:-4}" package/feeds/packages/node/compile BUILD_LOG=1
+    check="$(sha256sum "$node_dir/ipkg-install/usr/bin/node")"
+    test "${check%% *}" = "$original"
+    echo "Repackaged the cached target Node.js binary (SHA256 $original)."
 
     make download -j8
     staging="$(make --no-print-directory -s val.STAGING_DIR)"
     [[ "$staging" == "$PWD"/staging_dir/target-* ]]
     make -j"${JOBS:-4}" "$staging/stamp/.package_compile" BUILD_LOG=1
-    test "$(stat -c %y "$node_dir/.built")" = "$original"
-    echo "Full package compilation reused the restored Node.js binary."
+    check="$(sha256sum "$node_dir/ipkg-install/usr/bin/node")"
+    test "${check%% *}" = "$original"
+    echo "Full package compilation reused the same Node.js binary."
     df -h .
     kernels=(build_dir/target-*/linux-x86_64)
     (( ${#kernels[@]} == 1 ))
@@ -46,7 +62,7 @@ case "${1:?Specify configure, packages or image}" in
     # Store the installer inputs and kernel, rather than every package's objects.
     # Build signing keys are generated afresh by the image step.
     tar --exclude=private-key.pem --exclude=key-build --exclude=signing_key.pem \
-      -I 'zstd -1 -T2' -cf "$state" bin staging_dir tmp "${kernels[0]}"
+      -I 'zstd -1 -T2' -cf "$state" bin staging_dir tmp source-patches.diff "${kernels[0]}"
     ;;
   image)
     if [[ "${XZT_RESTORE_PACKAGE_STATE:-0}" == 1 ]]; then
