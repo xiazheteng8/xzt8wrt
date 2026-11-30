@@ -1,0 +1,35 @@
+--- a/utils/qemu/Makefile
++++ b/utils/qemu/Makefile
+@@ -58,2 +58,3 @@
+   DEPENDS:= +glib2 +virtio-console-helper +libstdcpp +libudev $(QEMU_DEPS_IN_GUEST)
++  ALTERNATIVES:=300:/sbin/shutdown:/usr/libexec/qemu-ga/shutdown
+ endef
+@@ -68,3 +69,4 @@
+ 	$(INSTALL_DIR) $(1)/sbin
+-	$(INSTALL_BIN) ./files/shutdown $(1)/sbin/shutdown
++	$(INSTALL_DIR) $(1)/usr/libexec/qemu-ga
++	$(INSTALL_BIN) ./files/shutdown $(1)/usr/libexec/qemu-ga/shutdown
+ endef
+--- a/utils/qemu/files/shutdown
++++ b/utils/qemu/files/shutdown
+@@ -1,2 +1,6 @@
+ #!/bin/sh
+-busybox poweroff
+\ No newline at end of file
++case "${1:-}" in
++  -r|--reboot) exec /sbin/reboot ;;
++  -H|--halt) exec /sbin/halt ;;
++  *) exec /sbin/poweroff ;;
++esac
+--- a/utils/open-vm-tools/Makefile
++++ b/utils/open-vm-tools/Makefile
+@@ -47,2 +47,3 @@
+   MAINTAINER:=Yuhei OKAWA <tochiro.srchack@gmail.com>
++  ALTERNATIVES:=200:/sbin/shutdown:/usr/libexec/open-vm-tools/shutdown
+ endef
+@@ -111,3 +112,4 @@
+ 	$(INSTALL_DIR) $(1)/sbin/
+-	$(INSTALL_BIN) ./files/shutdown $(1)/sbin/
++	$(INSTALL_DIR) $(1)/usr/libexec/open-vm-tools
++	$(INSTALL_BIN) ./files/shutdown $(1)/usr/libexec/open-vm-tools/shutdown
+ 	$(INSTALL_BIN) ./files/telinit $(1)/sbin/

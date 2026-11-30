@@ -351,6 +351,12 @@ for service in openclash mosdns https-dns-proxy omcproxy openlist socat passwall
  fi
 done
 """
+        if full and require_auto:
+            script += r'''test -x /usr/libexec/qemu-ga/shutdown
+test -x /usr/libexec/open-vm-tools/shutdown
+test "$(readlink /sbin/shutdown)" = /usr/libexec/qemu-ga/shutdown
+test -x /usr/bin/node
+'''
         if multi:
             run_guest(script + r'''test "$(uci get network.wan.proto)" = dhcp
 wan=$(uci get network.wan.device)

@@ -5,7 +5,17 @@ root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root/immortalwrt"
 state="$root/x86-full-packages.tar.zst"
 
-case "${1:?Specify packages or image}" in
+case "${1:?Specify configure, packages or image}" in
+  configure)
+    patch --batch -p1 -d feeds/packages -i "$root/patches/guest-shutdown-alternatives.patch"
+    git -C feeds/packages diff -- utils/qemu/Makefile utils/qemu/files/shutdown utils/open-vm-tools/Makefile >> source-patches.diff
+    driver=CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor
+    sed -i -e "/^${driver}=/d" -e "/^# ${driver} is not set$/d" .config
+    cat "$root/profiles/x86-full-conflicts.config" >> .config
+    cat "$root/profiles/x86-full-conflicts.config" >> requested.config
+    make defconfig
+    python3 "$root/check-config.py" requested.config .config
+    ;;
   packages)
     node_stamps=(build_dir/target-*/node-v*/.built)
     if (( ${#node_stamps[@]} != 1 )); then
