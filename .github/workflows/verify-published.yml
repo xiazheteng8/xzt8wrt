@@ -10,6 +10,10 @@ on:
         description: '用官方 ImageBuilder 组装临时镜像，验证当前分支的单网口和双网口首启配置'
         type: boolean
         default: false
+      package_preflight:
+        description: '仅检查官方仓库中的 x86 高大全组件能否装到同一个根文件系统'
+        type: boolean
+        default: false
       profile:
         description: '固件版本'
         type: choice
@@ -19,7 +23,17 @@ permissions:
   contents: read
   actions: read
 jobs:
+  package-preflight:
+    if: inputs.package_preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the package selection with the official ImageBuilder
+        run: python3 custom-build.py full-package-preflight
+
   boot:
+    if: '!inputs.package_preflight'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

@@ -47,7 +47,7 @@ def plan(uid, raw, version="latest"):
     return selected
 
 
-def fast(data):
+def imagebuilder(data):
     if not data['fast_available']:
         raise ValueError('No compatible official prebuilt set. Use method=source or auto.')
     archive = ROOT / 'imagebuilder.tar'
@@ -58,6 +58,23 @@ def fast(data):
     destination = ROOT / 'imagebuilder'
     destination.mkdir(exist_ok=True)
     subprocess.run(['tar', '-xf', str(archive), '-C', str(destination), '--strip-components=1'], check=True)
+    return destination
+
+
+def full_package_preflight(version):
+    data = plan('x86/64/generic', '', version)
+    # Source-only external packages are checked by the actual source build.
+    source_only = {'luci-app-passwall2', 'luci-app-ssr-plus'}
+    packages = {match[1] for line in support.config('x86', 'full').splitlines()
+                if (match := re.fullmatch(r'CONFIG_PACKAGE_([a-z0-9][a-z0-9_.+-]*)=y', line))}
+    packages.difference_update(source_only)
+    subprocess.run(['make', 'manifest', 'PROFILE=generic',
+                    'PACKAGES=' + ' '.join(sorted(packages) + ['-dnsmasq'])],
+                   cwd=imagebuilder(data), check=True)
+
+
+def fast(data):
+    destination = imagebuilder(data)
     overlay = ROOT / 'custom-files'
     shutil.copytree(ROOT / 'files', overlay, dirs_exist_ok=True)
     plugins.custom_defaults(overlay)
@@ -128,5 +145,7 @@ if __name__ == '__main__':
                       'signature': data['signature'], 'publish': 'true' if data['publish'] else 'false', 'fast': 'true' if data['fast_available'] else 'false', **data['source']}
             for key, value in values.items():
                 output.write(key + '=' + value + '\n')
+    elif sys.argv[1] == 'full-package-preflight':
+        full_package_preflight(os.environ.get('SELECT_VERSION', 'latest'))
     else:
         fast(json.loads((ROOT / 'custom-plan.json').read_text()))
