@@ -113,14 +113,34 @@ jobs:
         run: XZT_BUILD_STAGE=prepare bash build.sh
       - uses: actions/cache/restore@v4
         if: needs.bootstrap.result == 'success'
+        id: package-state
+        with:
+          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v1
+          path: x86-full-packages.tar.zst
+      - uses: actions/cache/restore@v4
+        if: needs.bootstrap.result == 'success' && steps.package-state.outputs.cache-hit != 'true'
         with:
           key: ${{ needs.bootstrap.outputs.cache_key }}
           fail-on-cache-miss: true
           path: |
             immortalwrt/build_dir
             immortalwrt/staging_dir
+      - name: Reuse Node.js and compile the firmware packages
+        if: needs.bootstrap.result == 'success' && steps.package-state.outputs.cache-hit != 'true'
+        timeout-minutes: 325
+        run: bash stage-x86-full.sh packages
+      - uses: actions/cache/save@v4
+        if: needs.bootstrap.result == 'success' && steps.package-state.outputs.cache-hit != 'true'
+        with:
+          key: ${{ needs.bootstrap.outputs.cache_key }}-packages-v1
+          path: x86-full-packages.tar.zst
+      - name: Install the x86 full packages and assemble the image
+        if: needs.bootstrap.result == 'success'
+        env:
+          XZT_RESTORE_PACKAGE_STATE: ${{ steps.package-state.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: bash stage-x86-full.sh image
       - name: Build firmware
-        if: ${{ !inputs.configure_only }}
+        if: ${{ !inputs.configure_only && needs.bootstrap.result == 'skipped' }}
         run: XZT_BUILD_STAGE=compile bash build.sh
       - name: Boot and verify x86 one- and two-port routing
         if: ${{ inputs.platform == 'x86' && !inputs.configure_only }}
@@ -157,6 +177,7 @@ jobs:
             immortalwrt/arm-adaptation.json
             immortalwrt/arm-adaptation.diff
             immortalwrt/logs/
+            package-install.log
             boot.log
             boot-multi.log
           include-hidden-files: true
