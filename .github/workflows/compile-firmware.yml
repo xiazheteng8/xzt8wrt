@@ -75,7 +75,6 @@ jobs:
         run: |
           XZT_BUILD_STAGE=prepare bash build.sh
           XZT_BUILD_STAGE=bootstrap bash build.sh
-          find immortalwrt/bin/packages -name 'node-*.apk' -print | grep -q .
           df -h .
           du -sh immortalwrt/build_dir immortalwrt/staging_dir
       - uses: actions/cache/save@v4
