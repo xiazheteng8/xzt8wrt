@@ -5,9 +5,18 @@ root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root/immortalwrt"
 state="$root/x86-full-packages.tar.zst"
 
-case "${1:?Specify configure, packages or image}" in
+verify_rust_toolchain() {
+  local host="$1" target_std
+  "$host/bin/rustc" --version
+  "$host/bin/cargo" --version
+  target_std="$("$host/bin/rustc" --print target-libdir --target x86_64-unknown-linux-musl)"
+  compgen -G "$target_std/libstd-*.rlib" >/dev/null
+}
+
+case "${1:?Specify configure, rust, packages or image}" in
   configure)
     patch --batch -p1 -d feeds/packages -i "$root/patches/guest-shutdown-alternatives.patch"
+    git -C feeds/packages add -N utils/qemu/files/shutdown
     git -C feeds/packages diff -- utils/qemu/Makefile utils/qemu/files/shutdown utils/open-vm-tools/Makefile >> source-patches.diff
     driver=CONFIG_PACKAGE_kmod-usb-net-rtl8152-vendor
     sed -i -e "/^${driver}=/d" -e "/^# ${driver} is not set$/d" .config
@@ -16,7 +25,21 @@ case "${1:?Specify configure, packages or image}" in
     make defconfig
     python3 "$root/check-config.py" requested.config .config
     ;;
+  rust)
+    make -j"${JOBS:-4}" package/feeds/packages/rust/host/compile BUILD_LOG=1
+    staging="$(make --no-print-directory -s val.STAGING_DIR)"
+    [[ "$staging" == "$PWD"/staging_dir/target-* ]]
+    verify_rust_toolchain "$staging/host"
+    tar -I 'zstd -1 -T2' -cf "$root/x86-full-rust.tar.zst" -C "$PWD" "${staging#"$PWD/"}/host"
+    ;;
   packages)
+    tar -I zstd -xf "$root/x86-full-rust.tar.zst"
+    staging="$(make --no-print-directory -s val.STAGING_DIR)"
+    [[ "$staging" == "$PWD"/staging_dir/target-* ]]
+    verify_rust_toolchain "$staging/host"
+    sed -i -e '/^\$(eval \$(call HostBuild))$/i include $(TOPDIR)/../patches/rust-cached-install.mk' feeds/packages/lang/rust/Makefile
+    git -C feeds/packages diff -- lang/rust/Makefile utils/qemu/Makefile utils/qemu/files/shutdown utils/open-vm-tools/Makefile > source-patches.diff
+
     node_stamps=(build_dir/target-*/node-v*/.built)
     if (( ${#node_stamps[@]} != 1 )); then
       echo "The pinned Node.js cache must contain exactly one completed target build." >&2
@@ -48,8 +71,6 @@ PY_NODE
     echo "Repackaged the cached target Node.js binary (SHA256 $original)."
 
     make download -j8
-    staging="$(make --no-print-directory -s val.STAGING_DIR)"
-    [[ "$staging" == "$PWD"/staging_dir/target-* ]]
     make -j"${JOBS:-4}" "$staging/stamp/.package_compile" BUILD_LOG=1
     check="$(sha256sum "$node_dir/ipkg-install/usr/bin/node")"
     test "${check%% *}" = "$original"
