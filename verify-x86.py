@@ -408,6 +408,10 @@ ip -4 addr show dev "$wan" | grep 'inet 172.31.60.'
  test -z "$(uci -q get network.wan.device)"
  test -z "$(uci -q get network.wan6.device)"
  test -z "$(uci -q get network.lan.gateway)"
+ if [ "$require_auto" = 1 ]; then
+  test "$(uci get network.lan.device)" = eth0
+  test ! -e /sys/class/net/eth0/master
+ fi
  lan_zone=$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='lan'$/\1/p")
  test "$(uci get "firewall.$lan_zone.forward")" = ACCEPT
  test "$(uci get "firewall.$lan_zone.masq")" = 1

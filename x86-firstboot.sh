@@ -21,15 +21,15 @@ if [ "$#" -gt 1 ] && [ -n "$(uci -q get network.wan.device || true)" ]; then
 fi
 
 lan_bridge="$(uci show network | sed -n "s/^network\.\(.*\)\.name='br-lan'$/\1/p" | head -n 1)"
-if [ -z "$lan_bridge" ]; then
-    lan_bridge=xzt_lan_bridge
-    uci set "network.$lan_bridge=device"
-    uci set "network.$lan_bridge.name=br-lan"
-    uci set "network.$lan_bridge.type=bridge"
-fi
-uci set network.lan.device=br-lan
-uci -q delete "network.$lan_bridge.ports" || true
 if [ "$#" -gt 1 ]; then
+    if [ -z "$lan_bridge" ]; then
+        lan_bridge=xzt_lan_bridge
+        uci set "network.$lan_bridge=device"
+        uci set "network.$lan_bridge.name=br-lan"
+        uci set "network.$lan_bridge.type=bridge"
+    fi
+    uci set network.lan.device=br-lan
+    uci -q delete "network.$lan_bridge.ports" || true
     first_lan="$1"
     wan="$2"
     shift 2
@@ -48,7 +48,10 @@ fi
 lan_zone="$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='lan'$/\1/p" | head -n 1)"
 wan_zone="$(uci show firewall | sed -n "s/^firewall\.\(.*\)\.name='wan'$/\1/p" | head -n 1)"
 [ -n "$lan_zone" ]
-uci add_list "network.$lan_bridge.ports=$1"
+# With one wired port the LAN needs no bridge. Routing directly through the
+# port avoids bridge netfilter changing same-port NAT when Docker is installed.
+if [ -n "$lan_bridge" ]; then uci delete "network.$lan_bridge"; fi
+uci set "network.lan.device=$1"
 uci -q delete network.lan.ipaddr || true
 uci add_list network.lan.ipaddr=192.168.11.2/24
 for section in wan wan6; do uci -q delete "network.$section" || true; done
