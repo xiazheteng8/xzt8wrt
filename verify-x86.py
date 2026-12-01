@@ -114,10 +114,18 @@ def check_client(fixture, multi=False):
     requests = [line for line in http_log.read_text().splitlines() if 'GET /client-forwarding' in line]
     if not requests or (not multi and not requests[-1].startswith(gateway + ' ')):
         raise RuntimeError('Upstream did not observe the gateway as the NAT source')
-    answer = subprocess.check_output([*prefix, 'dig', '+short', '+time=3', '+tries=3',
-        '@' + gateway, 'xzt8.wrt', 'A'], text=True).split()
-    if answer != [gateway]:
-        raise RuntimeError('Client DNS did not resolve the new management address')
+    # Full images can still be starting services, and netifd has just reloaded
+    # the LAN. Give dnsmasq time to bind its sockets before failing the image.
+    deadline = time.monotonic() + 45
+    while True:
+        answer = subprocess.run([*prefix, 'dig', '+short', '+time=2', '+tries=1',
+            '@' + gateway, 'xzt8.wrt', 'A'], text=True, capture_output=True, check=False)
+        if answer.returncode == 0 and answer.stdout.split() == [gateway]:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Client DNS did not resolve the new management address: '
+                               + (answer.stdout + answer.stderr).strip())
+        time.sleep(2)
     result = 'MULTI_PORT_LAN_WAN_DHCP_FORWARDING_PASSED' if multi else 'SINGLE_LAN_CLIENT_FORWARDING_NAT_DNS_PASSED'
     print(result, flush=True)
 
@@ -285,7 +293,12 @@ for command in iptables iptables-legacy iptables-nft; do
   "$command" -t nat -S
  fi
 done
-logread | grep -Ei 'firewall|fw4|dockerd|iptables|xzt8wrt' | tail -100
+netstat -lntup
+ubus call service list '{"name":"dnsmasq"}'
+uci show dhcp | grep -E '\.(@dnsmasq|lan)'
+cat /tmp/xzt8wrt.hosts
+nslookup -type=A xzt8.wrt 127.0.0.1
+logread | grep -Ei 'firewall|fw4|dockerd|iptables|dnsmasq|smartdns|adguard|xzt8wrt' | tail -120
 curl -v --noproxy '*' --max-time 5 http://198.18.0.1:18081/client-forwarding
 :
 ''')
