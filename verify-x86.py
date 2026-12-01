@@ -266,6 +266,31 @@ def verify(full, required_packages, fixture=None, *, multi=False, require_auto=F
         wait(prompt, 30)
         return found
 
+    def verify_client_connection():
+        try:
+            check_client(fixture, multi=multi)
+        except (RuntimeError, subprocess.CalledProcessError):
+            _, client, http_log = fixture
+            subprocess.run(['ip', '-n', client, 'neigh', 'show'], check=False)
+            print(http_log.read_text(), flush=True)
+            run_guest(r'''set -x
+ip -4 addr
+ip -4 route
+ip neigh
+sysctl net.ipv4.ip_forward net.ipv4.conf.all.send_redirects net.bridge.bridge-nf-call-iptables
+nft -a list ruleset
+for command in iptables iptables-legacy iptables-nft; do
+ if command -v "$command" >/dev/null; then
+  "$command" -S
+  "$command" -t nat -S
+ fi
+done
+logread | grep -Ei 'firewall|fw4|dockerd|iptables|xzt8wrt' | tail -100
+curl -v --noproxy '*' --max-time 5 http://198.18.0.1:18081/client-forwarding
+:
+''')
+            raise
+
     try:
         wait(prompt, 240, activate=True)
         script = f'multi={int(multi)}\nrequire_auto={int(require_auto)}\n' + r'''set -ex
@@ -375,7 +400,7 @@ done
 test "$ready" = 1
 ip -4 addr show dev "$wan" | grep 'inet 172.31.60.'
 ''')
-            check_client(fixture, multi=True)
+            verify_client_connection()
         elif fixture:
             run_guest(script + r'''if [ "$auto" = 1 ]; then
  test "$(uci get dhcp.lan.ignore)" = 1
@@ -394,11 +419,11 @@ ip -4 addr show dev "$wan" | grep 'inet 172.31.60.'
 fi
 ''')
             if require_auto:
-                check_client(fixture)
+                verify_client_connection()
             snapshot = run_guest('set -ex\n' + snapshot_script,
                                  rb'\r?\nXZT_CONFIG_START\r?\n([\s\S]+?)\r?\nXZT_CONFIG_END\r?\n')
             run_guest(wizard_command(json.loads(snapshot)))
-            check_client(fixture)
+            verify_client_connection()
         else:
             run_guest(script + direct_test)
     finally:
