@@ -1,8 +1,58 @@
 {
   "schema": 1,
   "repository": "xiazheteng8/xzt8wrt",
-  "updated_at": "2026-12-01T01:57:59.893371+00:00",
+  "updated_at": "2026-12-06T01:55:36.894389+00:00",
   "releases": [
+    {
+      "tag_name": "6.12.103-r1-20261206-095528-0803",
+      "name": "xzt8wrt｜x86 精简版｜内核 6.12.103-r1",
+      "published_at": "2026-12-06T01:55:36Z",
+      "html_url": "https://github.com/xiazheteng8/xzt8wrt/releases/tag/6.12.103-r1-20261206-095528-0803",
+      "assets": [
+        {
+          "name": "kernel-state.json",
+          "size": 355,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/kernel-state.json",
+          "digest": "sha256:70c20e53e134118ceeadebbfa04844ae700e1635dd9569a36093a7f2c1eb4a07"
+        },
+        {
+          "name": "SHA256SUMS",
+          "size": 535,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/SHA256SUMS",
+          "digest": "sha256:954aa0a4228fc2cc6085d701ef58a19c33e289609017d4ac14dc6eb16929852d"
+        },
+        {
+          "name": "xzt8wrt-25.12.2-x86-generic-lite-qcow2.zip",
+          "size": 148832187,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/xzt8wrt-25.12.2-x86-generic-lite-qcow2.zip",
+          "digest": "sha256:d59a86929a254b3a41a3459f1cbdc842e6a33c54ad5f6dad814d8c73822db27f"
+        },
+        {
+          "name": "xzt8wrt-25.12.2-x86-generic-lite-vdi.zip",
+          "size": 148910686,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/xzt8wrt-25.12.2-x86-generic-lite-vdi.zip",
+          "digest": "sha256:aceb17eac73ef7bb5a3053a2c50babcaa978b67e479eab2cfebb5a31e8c6ac3b"
+        },
+        {
+          "name": "xzt8wrt-25.12.2-x86-generic-lite-vhdx.zip",
+          "size": 149438837,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/xzt8wrt-25.12.2-x86-generic-lite-vhdx.zip",
+          "digest": "sha256:7a6f80c7ca1a4c5313572361bd2af86a2726672907d079ce700f9f8ec830c3bb"
+        },
+        {
+          "name": "xzt8wrt-25.12.2-x86-generic-lite-vmdk.zip",
+          "size": 143585107,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/xzt8wrt-25.12.2-x86-generic-lite-vmdk.zip",
+          "digest": "sha256:dd8540efbd1305bf51a65f1a2755488aa873b7697271e609675b965a2c238393"
+        },
+        {
+          "name": "xzt8wrt-25.12.2-x86-generic-lite.zip",
+          "size": 144223625,
+          "browser_download_url": "https://github.com/xiazheteng8/xzt8wrt/releases/download/6.12.103-r1-20261206-095528-0803/xzt8wrt-25.12.2-x86-generic-lite.zip",
+          "digest": "sha256:031f3fdf695b2a8cf59a6ab62605d6f643be518485aa953bf75848a9e5a4004d"
+        }
+      ]
+    },
     {
       "tag_name": "6.12.103-r1-20261201-095703-4cf4",
       "name": "xzt8wrt｜x86 高大全版｜内核 6.12.103-r1",
